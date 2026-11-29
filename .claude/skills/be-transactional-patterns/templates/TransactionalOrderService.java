@@ -1,6 +1,6 @@
 package com.example.order.service;
 
-import com.example.order.service.command.CreateOrderCommand;   // domain input, mapped from the generated …Dto
+import com.example.order.service.command.CreateOrderCommand;   // domain input, mapped from the generated ApiType…DtoGen
 import com.example.order.domain.Order;
 import com.example.order.exception.OrderNotFoundException;
 import com.example.order.repository.OrderRepository;

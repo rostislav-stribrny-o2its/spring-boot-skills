@@ -1,6 +1,7 @@
 {
   "generatorName": "spring",
-  "modelNameSuffix": "Dto",
+  "modelNameSuffix": "DtoGen",
+  "apiNameSuffix": "ApiGen",
   "additionalProperties": {
     "delegatePattern": true,
     "interfaceOnly": false,

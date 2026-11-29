@@ -21,7 +21,7 @@ those values appear here and in the templates only as marked examples. The state
 mechanism itself needs — active, unpaired, without role — belong to the stack (recommended names
 `ACTIVE`, `UNPAIRED`, `NO_ROLE`).
 
-**Step 0 — load the application supplement.** Before applying any value marked *example*, list
+**Step 0 — load the application supplement.** Before applying this skill, list
 `.agents/skills/app-*/SKILL.md` and load every one whose description names this skill. Such a
 supplement (an application skill, name prefix `app-`) carries the application's values and
 overrides this skill on the same point.
@@ -45,9 +45,14 @@ overrides this skill on the same point.
     every environment) and `me-path` matches the API contract (ADR-STACK-00003; reference example:
     `/api/users/me`).
   - From the environment: issuer, JWKS URI, audience, frontend client id, entry role. The shared
-    fragment in `lib-security` has no defaults; the application's `application.yaml` may give
-    **LOCAL-only** defaults (`localhost` URLs, the project's own client and role names) so a
-    developer starts without `.env`. Never a default that points at a shared environment.
+    fragment `application-security.yaml` in `lib-security` is their one home, without environment defaults; Spring
+    Boot loads it only when the application's `application.yaml` imports it
+    (`spring.config.import: classpath:application-security.yaml`), which never repeats its keys. An
+    import overrides the importing file, so **LOCAL-only** defaults (`localhost` URLs, the project's
+    own client and role names), when a project wants them, go into `application-local.yaml`. Never a
+    default that points at a shared environment. An `app.security.*` key bound by
+    `@ConfigurationProperties` takes an empty default (`${VAR:}`) so `@NotBlank` stops the start: the
+    binder keeps an unresolved `${VAR}` as literal text, only `spring.security.*` keys read strictly fail.
 - Lives in **`lib-security`** (package `app.lib.security`) with ONE entry configuration
   `LibSecurityConfiguration`, which imports `lib-web` (global problem handler, correlation filter;
   `NoAccessException` extends `lib-web`'s `ProblemException(ProblemKind, String code, String detail)`,
@@ -182,7 +187,7 @@ The application chooses the pattern in its own ADR (ADR-STACK-00002 point 3).
 ```java
 @Override
 @PreAuthorize(Roles.HAS_APP_ADMIN)              // compile-time constant, defined once in Roles
-public ResponseEntity<OrderDto> updateOrder(Long id, UpdateOrderDto body) { … }
+public ResponseEntity<ApiTypeOrderDtoGen> updateOrder(Long id, ApiTypeUpdateOrderDtoGen body) { … }
 ```
 
 - `@EnableMethodSecurity` is on `LibSecurityConfiguration`. **Every** public method of an API
@@ -195,8 +200,8 @@ public ResponseEntity<OrderDto> updateOrder(Long id, UpdateOrderDto body) { … 
   fixed (the codes in `templates/Roles.java` are examples — delete them). Without an analysis, keep
   one role (example: `USER`) so a person can be `ACTIVE`. Where the repository already has `Roles`,
   the repository's `Roles` wins: use its constants and expressions as they are; a new role is a
-  change of that class, never a second constant with the same meaning. Constants are normalised codes (`Admin`
-  in the database → `ADMIN`); `ENTRY` and `ACTIVE` are reserved names a role code must not take.
+  change of that class, never a second constant with the same meaning. Constants are normalised codes (database codes are
+  already UPPER_SNAKE_CASE, `ADMIN`; Keycloak `app-user` → `APP_USER`); `ENTRY` and `ACTIVE` are reserved names a role code must not take.
 - Data scope (only the user's unit or projects) is not a role check; it belongs in the query
   (`be-jdbc-client-reads`; the mechanism is still open — ADR-STACK-00005).
 
@@ -273,7 +278,7 @@ missing as a separate task. Details, format (keycloak-config-cli YAML) and a com
 - Agent keeps HS256 or adds a shared secret — RS256 with JWKS only
 - Agent raises clock skew to make tests pass — fix the clock or the test token
 - Agent grants business roles from token claims — application database only (pattern a default); token roles are allowed only when the application explicitly selects pattern (b) in its own ADR (ADR-STACK-00002 point 3)
-- Agent applies an example value without loading the `app-` supplement that names this skill — Step 0 first: list `.agents/skills/app-*/SKILL.md`
+- Agent applies the skill without loading the `app-` supplement that names it — Step 0 first: list `.agents/skills/app-*/SKILL.md`
 - Agent identifies people by `sub`, e-mail or username — the principal claim (example: `personal_number`), unless the application's ADR says otherwise
 - Agent adds a constant to a template `Roles` when the repository already has `Roles` — the repository's `Roles` wins
 - Agent caches access decisions longer than the access-token lifetime — at most that lifetime (stack default 5 minutes)

@@ -1,7 +1,7 @@
 package app.backend.user.api;
 
-import app.backend.api.generated.main.UsersApiDelegate;              // generated from the contract (delegate pattern)
-import app.backend.api.generated.main.model.UserResponseDto;         // model record UserResponse + modelNameSuffix Dto
+import app.backend.api.generated.main.UsersApiGenDelegate;              // generated from the contract (delegate pattern)
+import app.backend.api.generated.main.model.ApiTypeUserResponseDtoGen;   // model record ApiTypeUserResponse + modelNameSuffix DtoGen
 import app.backend.user.domain.UserProfile;
 import app.backend.user.service.UserAccessService;
 import app.lib.security.AppAuthentication;
@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 /**
  * Status endpoint delegate (example: GET /api/users/me, operation getMe, area "main") in backend-service,
  * as in the stack's reference implementation. The status endpoint path and schema come from the API contract
- * (ADR-STACK-00003; reference example: /api/users/me). The generated UsersApiController calls this delegate.
+ * (ADR-STACK-00003; reference example: /api/users/me). The generated UsersApiGenController calls this delegate.
  * Implements pattern (a) default: ENTRY is enough to call it; UserAccessService (which also implements
  * ApplicationAccess) decides from the database and either returns the profile or throws NoAccessException
  * (-> 403 /problems/no-access with reason). In pattern (b) token-roles, the status endpoint returns
@@ -23,14 +23,14 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RequiredArgsConstructor
-public class UsersApiDelegateImpl implements UsersApiDelegate {
+public class UsersApiDelegateImpl implements UsersApiGenDelegate {
 
     private final UserAccessService userAccessService;
-    private final UserApiMapper mapper;                   // MapStruct: UserProfile -> UserResponseDto
+    private final UserApiMapper mapper;                   // MapStruct: UserProfile -> ApiTypeUserResponseDtoGen
 
     @Override
     @PreAuthorize(Roles.HAS_ENTRY)
-    public ResponseEntity<UserResponseDto> getMe() {
+    public ResponseEntity<ApiTypeUserResponseDtoGen> getMe() {
         // loadProfile(auth):
         //   auth.noAccessReason() present -> audit an UNPAIRED account (state of the mechanism) with its
         //   sub, throw NoAccessException

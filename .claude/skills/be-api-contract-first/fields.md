@@ -27,7 +27,7 @@ stands for `null`). In requests, `required` means the client must send it.
 ## Length and range limits
 
 - A text limit is `@Size(max = 500)` on the record component. The export writes `maxLength: 500`
-  (and `minLength`), the generator puts `@Size(max = 500)` on the `…Dto`, and bean validation in the
+  (and `minLength`), the generator puts `@Size(max = 500)` on the `ApiType…DtoGen`, and bean validation in the
   generated controller answers an overlong value with `422` and a field error before any service
   code runs (`be-problem-details-rfc9457`). Never `@Schema(maxLength = …)` alone: it documents the
   limit without enforcing it.
@@ -41,29 +41,32 @@ stands for `null`). In requests, `required` means the client must send it.
 
 ```java
 // request (create/update)
-public record CustomerNoteCreateRequest(
+public record ApiTypeCustomerNoteCreateRequest(
         @NotNull @Schema(maximum = "9007199254740991") Long customerId,
         @Schema(nullable = true) @Nullable @Size(max = 500) String note) {}
 
 // response
-public record CustomerResponse(
+public record ApiTypeCustomerResponse(
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED, maximum = "9007199254740991") Long id,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true) @Nullable String note,
         long version) {}
 ```
 
-## Compatibility guard (`oasdiff`)
+## Compatibility guard (`oasdiff` + removed schema check)
 
-The guard compares every exported spec with its version on the base branch and fails only on
-breaking findings (level `ERR`); the PR label `api-breaking`, set by a human, lets a breaking change
-through.
+The guard compares every exported spec with its version on the base branch and fails on breaking
+findings (`oasdiff breaking` level `ERR`) and on any schema name removed from `components.schemas`
+(ADR-STACK-00013 point 7 — renaming a schema is breaking even when its structure stays identical);
+the PR label `api-breaking`, set by a human, lets a breaking change through.
 
 | Change | Label needed |
 |---|---|
 | new optional request field, new response field, new operation, new spec file | no |
 | new enum value | no (ADR-STACK-00004 point 6: compatible; oasdiff reports it as a warning, not `ERR`) |
 | new subtype in a polymorphic family returned in a response | yes (ADR-STACK-00010 point 8, until the compatibility check says otherwise; a family only in a request: no) |
-| new required request field, removed or renamed field, operation or enum value, narrower type or limit, changed path | yes |
+| new required request field, removed or renamed field/schema/operation/enum value, narrower request type or limit, changed path | yes |
+| request field gains `nullable`, response field loses `nullable` | no (wider input, narrower output) |
+| response field becomes `nullable` (a reader gets `null` where it expected a value), request field loses `nullable` (a `null` the caller sends is refused) | yes (ADR-STACK-00004 points 4 and 12) |
 
 A breaking change is split where possible: add the new form, switch the frontend, remove the old one
 later (ADR-STACK-00004 point 12).

@@ -2,7 +2,7 @@
 name: be-backend-layers
 description: >
   Java/Spring backend: use when adding or moving a class between the layers of a domain module in
-  backend-service — the API delegate implementing the generated …ApiDelegate, services and their
+  backend-service — the API delegate implementing the generated …ApiGenDelegate, services and their
   transaction boundary, write repositories (Spring Data JDBC) and read repositories (JdbcClient),
   the three object layers with MapStruct, packages per module and the dependency direction
   ArchUnit enforces. Maven modules and lib-* composition: be-maven-reactor.
@@ -15,8 +15,8 @@ the same three object layers in every domain module). Each layer has one job; Ar
 dependency points the wrong way (`be-archunit-rules`).
 
 ```
-generated …ApiController  ← from the contract (be-api-contract-first); never edited, never committed
-      ↓ calls the generated …ApiDelegate interface
+generated …ApiGenController  ← from the contract (be-api-contract-first); never edited, never committed
+      ↓ calls the generated …ApiGenDelegate interface
 API delegate              ← …ApiDelegateImpl (@Component): …ApiMapper (MapStruct) + ONE service call
       ↓ domain commands / domain records          ↑ domain records or …Row read models
 service                   ← @Service: ALL business logic; @Transactional = one service operation
@@ -51,7 +51,7 @@ Package by **domain module** first, then by layer:
 ```
 app.backend                                   main class, application wiring (@Import)
 app.backend.config                            @Configuration of this application only
-app.backend.api.generated.<area>              generated …Api, …ApiController, …ApiDelegate and …Dto
+app.backend.api.generated.<area>              generated …ApiGen, …ApiGenController, …ApiGenDelegate and ApiType…DtoGen
                                               (target/, not committed; be-api-contract-first)
 app.backend.<module>.api                      …ApiDelegateImpl (API delegates), …ApiMapper
 app.backend.<module>.service                  @Service, commands, domain exceptions
@@ -71,7 +71,7 @@ that may not change the schema). SQL and `@Table` names of that schema are unqua
 
 | Layer | Naming | Written by | Rules |
 |---|---|---|---|
-| API | `OrderDto`, `CreateOrderDto` | generator | only in `..api..`; never hand-written, never edited |
+| API | `ApiTypeOrderDtoGen`, `ApiTypeCreateOrderDtoGen` | generator | only in `..api..`; never hand-written, never edited |
 | Domain | `Order`, `OrderStatus`, `CreateOrderCommand` | you | `record`s without persistence annotations; no Spring Data, no Jackson, no generated types |
 | Persistence | `OrderEntity` (aggregate root), `OrderSummaryRow` (read model) | you | table mapping only, no behaviour |
 
@@ -81,10 +81,10 @@ mapped is a compile error.
 
 **Writes always go through the domain; reads may skip it** (ADR-STACK-00005 point 6):
 
-- write: `CreateOrderDto` → `…ApiMapper` → command → service loads the domain record from the write
-  repository, applies the rule, saves → result domain record → `…ApiMapper` → `OrderDto`;
+- write: `ApiTypeCreateOrderDtoGen` → `…ApiMapper` → command → service loads the domain record from the write
+  repository, applies the rule, saves → result domain record → `…ApiMapper` → `ApiTypeOrderDtoGen`;
 - read: API delegate → query service (`@Transactional(readOnly = true)`) → read repository returns
-  `…Row` / page of `…Row` → `…ApiMapper` → `…Dto`. Even a read restricts rows to what the user may
+  `…Row` / page of `…Row` → `…ApiMapper` → `ApiType…DtoGen`. Even a read restricts rows to what the user may
   see (ADR-STACK-00005 leaves the mechanism open; it is decided separately — do not invent one).
 
 ## Layer rules
@@ -94,22 +94,22 @@ mapped is a compile error.
 ```java
 @Component
 @RequiredArgsConstructor
-public class OrdersApiDelegateImpl implements OrdersApiDelegate {   // generated delegate interface
+public class OrdersApiDelegateImpl implements OrdersApiGenDelegate {   // generated delegate interface
 
     private final OrderService orderService;
     private final OrderApiMapper mapper;
 
     @Override
     @PreAuthorize(Roles.HAS_USER)                                    // every operation: a concrete role
-    public ResponseEntity<OrderDto> createOrder(CreateOrderDto body) {
+    public ResponseEntity<ApiTypeOrderDtoGen> createOrder(ApiTypeCreateOrderDtoGen body) {
         Order created = orderService.create(mapper.toCommand(body));
         return ResponseEntity.status(HttpStatus.CREATED).body(mapper.toDto(created));
     }
 }
 ```
 
-- Implements the generated `…ApiDelegate` (delegate pattern; generator options are owned by
-  `be-api-contract-first`). The generated `…ApiController` carries the mapping annotations and
+- Implements the generated `…ApiGenDelegate` (delegate pattern; generator options are owned by
+  `be-api-contract-first`). The generated `…ApiGenController` carries the mapping annotations and
   bean validation and calls the delegate; never write a `@RestController` of your own.
 - Every operation is overridden; one that is not answers `501` (a web test per operation catches it).
 - `@PreAuthorize` with a role constant on every public method (`be-oauth2-resource-server`).
@@ -148,7 +148,7 @@ public class OrderService {
   a separate bean, and only for an operation whose effects are all inside the transaction
   (ADR-STACK-00005 point 14; every command of ADR-STACK-00010 qualifies); retrying **once** is this skill's choice, not the ADR's. Mechanics in `be-transactional-patterns`; HTTP mapping in
   `be-problem-details-rfc9457`.
-- Takes and returns domain types, commands or `…Row` read models — never `…Dto`, `…Entity`,
+- Takes and returns domain types, commands or `…Row` read models — never `ApiType…DtoGen`, `…Entity`,
   `HttpServletRequest` or `ResponseEntity`.
 - Cross-module calls go service → service. Never into another module's persistence package.
 - Time from an injected `Clock`; "today" in the configured application time zone (IANA id, example: Europe/Prague; ADR-STACK-00005 point 15, ADR-STACK-00008 point 7).
@@ -225,9 +225,9 @@ api ──► service ──► domain ◄── persistence
 ## Gotchas
 - Agent puts business logic in the API delegate, a mapper or a repository — domain or service
 - Agent injects a repository into the API delegate — one service call per endpoint
-- Agent writes a `@RestController` next to the generated controller — implement the generated `…ApiDelegate`
-- Agent passes `…Dto` into a service or returns `…Entity` from it — services speak domain types
-- Agent writes static `OrderDto.from(order)` or manual mapping loops — MapStruct mapper
+- Agent writes a `@RestController` next to the generated controller — implement the generated `…ApiGenDelegate`
+- Agent passes `ApiType…DtoGen` into a service or returns `…Entity` from it — services speak domain types
+- Agent writes static `ApiTypeOrderDtoGen.from(order)` or manual mapping loops — MapStruct mapper
 - Agent puts `@Transactional` on the API delegate or a repository class — services only
 - Agent sets `isolation = SERIALIZABLE` or retries version conflicts — `READ COMMITTED`; conflict → `409`
 - Agent adds `interface OrderService` + `OrderServiceImpl` without a reason — concrete class

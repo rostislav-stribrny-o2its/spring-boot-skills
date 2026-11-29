@@ -14,7 +14,7 @@ public class GlobalExceptionHandler {                      // ignores Spring's f
     @ExceptionHandler(BusinessRuleViolationException.class)
     public ResponseEntity<Map<String, String>> handleBusinessRule(BusinessRuleViolationException ex) {
         return ResponseEntity.ok(                          // returns 200 with error body!
-            Map.of("error", ex.getMessage()));             // a business rule is 409 with its own /problems/<code>
+            Map.of("error", ex.getMessage()));             // 409 uses ProblemVocabulary type + Violation errors[]
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)
@@ -32,7 +32,7 @@ public class GlobalExceptionHandler {                      // ignores Spring's f
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<String> handleValidation(MethodArgumentNotValidException ex) {
-        return ResponseEntity.badRequest()                 // invalid fields are 422 with a list of field errors
+        return ResponseEntity.badRequest()                 // invalid fields are 422 with Violation errors[] (JSON Pointer field)
             .body("Validation failed: " + ex.getMessage());  // raw string, echoes the rejected values
     }
 }
