@@ -21,7 +21,7 @@ every version (ADR-STACK-00001, point 2). One command builds and tests everythin
 Order inside the reactor: API model -> exported spec -> shared libraries -> applications.
 `specs/` (repository root) is **not** a module (ADR-STACK-00003); the build writes into it.
 
-**Step 0 — load the application supplement.** Before applying any value marked *example*, list
+**Step 0 — load the application supplement.** Before applying this skill, list
 `.agents/skills/app-*/SKILL.md` and load every one whose description names this skill. Such a
 supplement (an application skill, name prefix `app-`) carries the application's values and
 overrides this skill on the same point.
@@ -211,11 +211,11 @@ Order **Lombok -> `lombok-mapstruct-binding` -> MapStruct** in the parent's `mav
   PostgreSQL carries a lower-case JUnit tag naming it — today only `@Tag("keycloak")` on the Keycloak
   IT; locally `-Dit.excludedGroups=keycloak` (comma-separated for more) skips it. Other `@Tag`s on
   test classes are traceability labels, not groups.
-- Unit coverage gate: JaCoCo `check` in `test` with `jacoco.unit.line.min` (0.80) over business
-  logic (ADR-STACK-00006 point 4); modules without business logic set `jacoco.unit.skip=true`, and
+- Unit coverage gate: JaCoCo `check` in `test` with `jacoco.unit.line.min` (0.80) per package
+  (`PACKAGE`, so one module cannot hide another) over business logic (ADR-STACK-00006 point 4); modules without business logic set `jacoco.unit.skip=true`, and
   `-DskipTests` skips it too (`jacoco.unit.skip` defaults to `${skipTests}`). Excluded
   (covered by ITs or config only): `**/api/generated/**`, `**/*MapperImpl*`, `**/config/**`,
-  `**/*Application*`, `**/*Properties*`, `**/api/**`, `**/persistence/**`, `**/job/**`. Library entry
+  `**/*Application*`, `**/*Properties*`, `**/api/**`, `**/persistence/**`, `**/*Job.class` (thin triggers only, `be-scheduling-shedlock`). Library entry
   configurations (`Lib*Configuration`) count: security filter chains and handlers are logic and get
   `*Test`s.
 - JaCoCo: `prepare-agent` writes `surefireArgLine`, `prepare-agent-integration` writes
@@ -258,6 +258,7 @@ drivers, ShedLock, Testcontainers): [starters.md](starters.md). In short: `-webm
 
 ## Gotchas
 
+- Agent applies the skill without loading the `app-` supplement that names it — Step 0 first
 - Agent puts the main class in package `app` - it then scans every library; use `app.backend` / `app.scheduler`
 - Agent selects the application role with a Spring profile or property - the role is the module
 - Agent makes `backend-service` depend on `api-model` - the backend implements generated code only

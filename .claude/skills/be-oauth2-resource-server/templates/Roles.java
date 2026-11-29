@@ -16,7 +16,7 @@ public final class Roles {
     /** Paired, not suspended (no entry ban), at least one role. Required on /api/**. Reserved name. */
     public static final String ACTIVE = "ACTIVE";
 
-    // Business role codes as stored in the application database, normalised (DB "Admin" -> ADMIN).
+    // Business role codes as stored in the application database, in UPPER_SNAKE_CASE, normalised (Keycloak "app-user" -> APP_USER).
     // EXAMPLES ONLY, named as in the stack's reference implementation: the role model is the
     // application's own decision. A new application deletes these and writes the roles its role
     // analysis fixed (without an analysis: one role, e.g. USER, so a person can become ACTIVE).

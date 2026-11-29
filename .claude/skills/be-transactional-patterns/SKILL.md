@@ -37,7 +37,7 @@ examples when editing a service.
 public class OrderService {
 
     @Transactional // overrides readOnly for writes
-    public Order createOrder(CreateOrderCommand command) { // domain input, mapped from the generated …Dto
+    public Order createOrder(CreateOrderCommand command) { // domain input, mapped from the generated ApiType…DtoGen
         inventoryService.reserve(command.items()); // participates in same TX
         return orderRepository.save(Order.from(command));
     }
@@ -286,6 +286,7 @@ engine for isolation and contention tests. A test-wide rollback can hide after-c
 - Agent uses readOnly for replica routing or write protection - neither follows from the flag alone.
 - Agent commits success audit entries with REQUIRES_NEW - commit them with the business mutation.
 - Agent suppresses optimistic-lock rollback or retries it - let it roll back; the client gets `409`, no retry.
+- Agent exempts a background write (job, takeover) from the optimistic lock (a targeted UPDATE without the version check, a second "user" version, a command that ignores a version a job moved) - every write checks and moves the version, through `save(...)` or in the same `JdbcClient` statement (ADR-STACK-00005 points 4 and 10); the client decides on the version it read and gets `409 /problems/stale-version` when the record changed in between, by a job, the API or another user.
 - Agent retries a deadlock more than once or inside the failed transaction - one retry, from a separate bean, fresh transaction.
 - Agent sets `isolation = SERIALIZABLE` / `REPEATABLE_READ` - `READ COMMITTED` (ADR-STACK-00005 point 14).
 - Agent uses JPA idioms (`@Entity`, `EntityManager`, dirty checking, `ObjectOptimisticLockingFailureException`) - the base has no JPA; aggregates are written by Spring Data JDBC `save(...)` and conflicts raise `OptimisticLockingFailureException`.

@@ -23,8 +23,8 @@ backend/api-model                    Java records, enums, endpoint interfaces - 
 specs/<app>/openapi/public/<area>/<module>-service-public.json     committed; the commit is its version
         |                                         |
         v                                         v
-backend-service: generated ...Api,               frontend: generated TypeScript (per its template)
-...ApiController, ...ApiDelegate, ...Dto in target/ (not committed)
+backend-service: generated ...ApiGen,               frontend: generated TypeScript (ApiType..., ...Api)
+...ApiGenController, ...ApiGenDelegate, ApiType...DtoGen in target/ (not committed)
         |
         v
 ...ApiDelegateImpl (hand-written, module's api package)
@@ -55,24 +55,43 @@ request text until the folder is created.
 
 ## 2. Writing the API model (`api-model`, package `app.api..`)
 
+- **Naming (`ApiType` prefix, ADR-STACK-00013 points 1–3):**
+  - Every type exported as a schema or inlined into an operation carries the **`ApiType`** prefix: records (request, response, shared), enums (`@Schema(enumAsRef = true)`), sealed/`@JsonSubTypes` subtype-family interfaces, named generic classes, and nested types.
+  - Design documents name concepts; in Java and OpenAPI they become `ApiType` + concept (e.g., `CommandResult` → `ApiTypeCommandResult`, `CounterStatus` → `ApiTypeCounterStatus`).
+  - **Exemptions (no `ApiType`):** operation `*Endpoint` interfaces (`CountersEndpoint`, `UsersEndpoint`), constant catalogs, and the root package `app.api` (annotations such as `@ApiSpec`, `NotImplementedException`, export helpers only — never records, enums, or plain interfaces).
+  - **Schema name = simple class name**, unique across the entire `api-model` module. Never override it with `@Schema(name = ...)` or rename it in `SpecExportConfiguration`; any library type (such as `ProblemDetail`) must be replaced by an `ApiType…` model type rather than exported directly.
 - **Records** for request/response types, **enums** for system enumerations, **endpoint
-  interfaces** with Spring MVC mapping annotations (`@RequestMapping`, `@GetMapping`, ...) plus
-  swagger annotations (`@Tag`, `@Operation`, `@Schema`, `@ArraySchema`). No logic: interface
-  methods are `default` and throw `app.api.NotImplementedException`.
+  interfaces** with Spring MVC mapping annotations (`@RequestMapping`, `@PostMapping` for domain reads
+  and commands; `@GetMapping` only on the `/api/users/me` status-endpoint exception and approved download
+  transfer endpoints) plus Swagger annotations (`@Tag`, `@Operation`, `@ApiResponses`, `@Schema`,
+  `@ArraySchema`). No logic: interface methods are `default` and throw `app.api.NotImplementedException`.
 - Every endpoint interface carries `@ApiSpec(area = "main", visibility = PUBLIC, module = "backend")`
   - it decides which spec file the operations land in: `area` = an area name from the list in
   `docs/design/backend/` ("main" is the example used throughout this skill), `visibility` =
   who may call it (ADR-STACK-00003 point 3: `PUBLIC` = public interface, `SERVER` = reachable inside the
   internal infrastructure, `INTERNAL` = within one application only; *example:* an application
   whose only API is the main backend's uses `PUBLIC` alone), `module` = the application without
-  `-service`. Templates: `templates/ApiSpec.java` (annotation, exception, example interface).
-- `operationId`: readable camelCase verb + noun (`listProjects`, `searchPeople`, `updatePlanRows`);
-  it becomes the generated method name. `@Tag` groups operations into one generated interface.
+  `-service`. Templates: `templates/ApiSpec.java` (annotation, exception, example interfaces).
+- `operationId`: readable camelCase `<verb><SingularResource>` (`searchProjects`, `getProject`,
+  `getProjectSummaryView`, `approveProject`); it becomes the generated method name. Each operation
+  carries **exactly one `@Tag`**, and the tag name **must not contain `Api`** (case-insensitive)
+  because the generator appends `ApiGen`
+  (`@Tag(name = "Users")` → `UsersApiGen`, `UsersApiGenController`, `UsersApiGenDelegate`).
 - Names in the contract are English; JSON fields `camelCase`; paths under `/api/`, plural nouns,
   `kebab-case`, nesting at most two levels; codes of enums, reasons and errors `UPPER_SNAKE_CASE`
   (ADR-STACK-00004, point 7). **No version segment in paths** (ADR-STACK-00004, point 12): `/api/users/me`.
 - No marker extensions for traceability (`x-des-id` and similar are rejected, ADR-STACK-00003). Any `x-`
   extension only from the approved list in `docs/design/`.
+
+- **Descriptions (API-001):** every `ApiType…` type, field, enum, operation, parameter, response and tag carries an English
+  description, written once, with the element, in its annotation (`@Schema(description)`,
+  `@Operation(summary, description)`, `@Parameter(description)`, `@ApiResponse(description)`,
+  `@Tag(name, description)`); a property that is a bare `$ref` is exempt. The meaning of a field lives in the
+  Czech chapter of `docs/`; a change of a field's row there changes its description in the same PR.
+  `backend/api-spec/src/test/java/app/apispec/SpecDocumentTest.java` rejects any element without one.
+  `field.py --description` writes them for a new field (`/new-module`).
+- **Constraints the export cannot carry** (`@Digits` scale, `@Null` target, uniqueness in lists, `expected` ↔ `target`) are
+  checked by hand in the API layer; the model keeps such an annotation only next to that check.
 
 ### Types (ADR-STACK-00004, points 1-5, 8)
 
@@ -93,44 +112,150 @@ request text until the folder is created.
   (`@NotNull`, `@Schema(requiredMode = REQUIRED, nullable = true)`, `@Nullable`), length limits
   (`@Size(max = n)` → `maxLength` → `422`) and which changes need the `api-breaking` label:
   [fields.md](fields.md).
+- Every list is written `@ArraySchema(arraySchema = @Schema(description = …), schema = @Schema(implementation =
+  <item type>.class))`, never with a plain `@Schema` (guard: `be-archunit-rules`, rules over the API model module).
+- A nullable list carries `nullable` on the array, never on its items: `@ArraySchema(arraySchema = @Schema(nullable
+  = true, description = …), schema = @Schema(implementation = …)) @Nullable List<@Valid …>` (`docs/design/backend/api-schemas/common.md`, Seznam `required`
+  + `nullable`). No component schema is `nullable` (the export strips it; null belongs to a use). Guard: `SpecDocumentTest.itemsAndComponentsNeverNullable`.
 - Every field has a concrete type. A free-form object or untyped map only with a reason written in
   the contract description. Lists always declare their item type.
-- System enumerations are enums in the contract (`enumAsRef = true`); administrator-managed code
+- System enumerations are enums in the contract (`ApiType*` with `@Schema(enumAsRef = true)`); administrator-managed code
   lists are resources with `id`, `code`, `name`, not enums. Adding an enum value is compatible;
   removing or renaming is breaking. Classify every value set (*fixed enum* / *managed lookup table*
   / *constrained free text*) and keep its values, and every length or range limit, equal in the DB,
   the `api-model`, the domain and the frontend translations.
 - Polymorphism only for a closed family of subtypes of one domain concept ("is a kind of"): `oneOf`
-  with a `discriminator` and a complete `mapping`, every subtype a named schema (ADR-STACK-00010,
-  point 8). A general "data pipe" of unrelated types, `anyOf` and a free object are not allowed.
-  Adding a subtype to a family returned in a response is a breaking change (`api-breaking`).
+  with a `discriminator` and a complete `mapping`, every subtype a named `ApiType…` schema (ADR-STACK-00010,
+  point 8). `mapping` keys are subtype codes declared in the model in `UPPER_SNAKE_CASE` — never
+  schema or class names, so `ApiType` never leaks into JSON payloads (external-standard code
+  exceptions live in `backend/api-spec/spectral-exceptions.json` with a mandatory `reason`, and still
+  never permit a class or schema name; ADR-STACK-00013 point 2). A general "data pipe" of unrelated
+  types, `anyOf`, and a free object are not allowed. Adding a subtype to a family returned in a
+  response is a breaking change (`api-breaking`).
+  - **Declaring a subtype family in `api-model` (`ModelRulesTest` enforces all annotations 1:1):**
+    ```java
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes({
+        @JsonSubTypes.Type(value = ApiTypeGeometryPoint.class, name = "POINT"),
+        @JsonSubTypes.Type(value = ApiTypeGeometryPolygon.class, name = "POLYGON")
+    })
+    @Schema(
+            oneOf = {ApiTypeGeometryPoint.class, ApiTypeGeometryPolygon.class},
+            discriminatorProperty = "kind",
+            discriminatorMapping = {
+                @DiscriminatorMapping(value = "POINT", schema = ApiTypeGeometryPoint.class),
+                @DiscriminatorMapping(value = "POLYGON", schema = ApiTypeGeometryPolygon.class)
+            })
+    public sealed interface ApiTypeGeometry permits ApiTypeGeometryPoint, ApiTypeGeometryPolygon {}
+    ```
+  - **Migrating a legacy family (ADR-STACK-00013 point 7, ADR-STACK-00004 point 12):** if an existing
+    family derived discriminator values from class/schema names, move its discriminator values to explicit
+    `UPPER_SNAKE_CASE` codes in a separate two-step change first (add new codes, switch callers, remove
+    old values later), and only then rename any schema or class.
 
-### Errors, concurrency, lists (ADR-STACK-00004, points 9-11, 14)
+### Operations, commands, reads, preview, jobs and errors (ADR-STACK-00010, ADR-STACK-00011)
 
-- Errors are `application/problem+json` (RFC 9457), `type` = `/problems/<code>`; `401` has an
-  empty body. Every operation declares its error responses in the model. Mechanics:
-  `be-problem-details-rfc9457`.
-- `422` invalid input with a list of violations `errors[]`, each `{code, field, target, params,
-  message}` (ADR-STACK-00004, point 14; `409` carries the same list); `400` unreadable body (a wrong
-  parameter type only on technical endpoints with parameters in the path); `403` in two distinct
-  types: `/problems/no-access` with `reason`
-  (`UNPAIRED`, `NO_ROLE`, or an entry-ban reason of the application, *example:* `SUSPENDED`) when the person has no access to the application, and
-  `/problems/access-denied` for a missing permission to an operation on a record within the user's
-  read scope; a record outside that scope answers `404` (ADR-STACK-00010, point 13); `404` not found;
-  `409` business rule violation **or** stale record version (distinct types). Error texts never
-  repeat submitted values and never carry exception text, SQL or class names. No `423`, no `429`.
-- Optimistic locking: the record version travels in request and response bodies (no
-  `ETag`/`If-Match`); a stale version answers `409` without retry.
-- Lists: page number + page size (default 50, maximum 500); the response carries the page items,
-  the exact total for the filter and optional totals for the whole filter; filter (with the user's read
-  scope), sort, paging, total and sums are done by the database in the query (ADR-STACK-00005,
-  point 18). Sort by one or more
-  fields; the last sort key is always the ID. Search goes through `POST .../search` (terms never in
-  the URL or the log). No cursor pagination. Page numbering (0/1-based) and the answer to a page
-  size above 500: open (decided by the architecture owner in `docs/design/`).
-- API shape (ADR-STACK-00010): data-oriented reads, service-oriented writes (domain operations, not row updates);
-  screen-shaped or bulk operations instead of item-by-item loading, without one endpoint per
-  widget. The backend prepares and reduces data.
+An application may name shared concept types (`RequestMeta`, `CommandMeta`, `EntityRef`, `CommandResult`,
+`JobRef`, `JobStatus`, `Problem`, `Violation`) in `docs/design/`; in Java `api-model` and the exported
+OpenAPI spec every shared or module type carries the `ApiType` prefix (`ApiTypeCommandResult`,
+`ApiTypeRequestMeta`, …, ADR-STACK-00013). `fields.md` (no `PUT`/`PATCH`/`DELETE` for domain data)
+always applies.
+
+- **Commands (`POST /api/<plural>/<verb-phrase>`, ADR-STACK-00010 pts 1–3, 6; ADR-STACK-00011 pts 2–3):**
+  - Every user action confirmed at once is **one command call = one `@Service` `@Transactional`
+    operation** covering 1..N targets and all affected aggregates: whole command commits or rolls back
+    together (no partial results; per-item isolation only via async job).
+  - Body shape composed by fields (never inheritance): `{ meta: ApiTypeCommandMeta, expected:
+    List<ApiTypeEntityRef>, target, data }`.
+    - `meta`: `requestId` (`string`/`uuid`, optional in model) and `dryRun` (`boolean`), plus only
+      cross-cutting fields approved in `docs/design/`.
+    - `expected`: `ApiTypeEntityRef` `{ kind, id, version }` for every existing record modified or
+      relied upon (`[]` only for a parentless create; parent ref + version when creating under a
+      parent). Backend checks all `expected` versions up front before mutating; every stale record
+      triggers `409 stale-version` with all stale refs listed in `errors[].target`.
+    - `target`: named target type or 1..N target list carrying per-item record ref and per-item
+      values (an ID appears once in `target`, never duplicated in `data`).
+    - `data`: common command data (`@Valid`, field obligations per command schema). A command with
+      no common data sends `data: ApiTypeNoData` (Spectral `api-command-operation-shape` requires all
+      four parts); a create without a target sends `target: []`
+      (`ApiTypeCounterRemoveCommand`, `ApiTypeCounterCreateCommand`).
+  - Shared response: **`ApiTypeCommandResult`** `{ applied, affected[] ({ ref: ApiTypeEntityRef with
+    new version, change: ApiTypeChangeKind }), warnings[]: ApiTypeViolation, requestId }`. The client
+    refreshes full entity state via a read call.
+  - Duplicate protection is stateless (never store/replay by `requestId`): edits/deletes rely on
+    `expected` versions (`409` or `404`); creates rely on DB uniqueness (`409`), parent `expected`
+    version, or an explicit contract note when unprotected (guarded on FE by double-click lock).
+
+- **Reads (`POST …/get`, `POST …/search`, ADR-STACK-00010 pt 5; ADR-STACK-00004 pt 11; ADR-STACK-00005 pt 18):**
+  - Closed domain read verbs: `POST /api/<plural>/get` (record detail, server view, form
+    calculation) and `POST /api/<plural>/search` (paged list). Never `@GetMapping` or entity-style
+    names like `list…` for domain data.
+  - All inputs — record ID, filter, multi-field sort (last key always ID), paging (`page`, `pageSize`
+    default `50`, max `500`; page numbering base decided in `docs/design/`) — travel in the request
+    body alongside `meta: ApiTypeRequestMeta`, keeping search terms and human identifiers out of URLs
+    and logs.
+  - Filter, caller's row-level read scope, sort, paging, `total`, and optional `totals` are computed
+    together in the SQL query (`total`/`totals` count only rows within the caller's read scope).
+
+- **Technical and transfer endpoints outside reads/commands (ADR-STACK-00010):**
+  - Only the status endpoint (`GET /api/users/me`), health probes, browser push (SSE), file
+    downloads (`GET …/{jobId}/file`, authenticated strictly via `Authorization: Bearer` header — no
+    tokens/secrets in URLs — returning `404` when outside read scope), and `multipart/form-data`
+    uploads (`command` JSON part carrying `{ meta, expected, target, data }` + `file` part) may step
+    outside the `POST …/get|search|<verb-phrase>` shape, tracked in `docs/design/` and registered
+    with a reason in `backend/api-spec/spectral-exceptions.json`.
+
+- **Preview (`meta.dryRun`, ADR-STACK-00010 pt 7):**
+  - Calls the exact same command endpoint with `meta.dryRun = true`: executes the same validation,
+    authorization, and business-rule path inside a transaction rolled back at the end, returning
+    `ApiTypeCommandResult` with `applied = false`, predicted `affected[]`, and `warnings[]` (and same
+    `422`/`409` on violations). Never add separate `.../preview` endpoints (only saved preview runs need
+    their own entity).
+
+- **Long-running jobs (`ApiTypeJobRef`, `ApiTypeJobStatus`, ADR-STACK-00010 pt 12):**
+  - Commands exceeding the application's sync threshold create a job row in the same transaction and
+    return `ApiTypeJobRef`. Shared `ApiTypeJobStatus` (polled via `POST …/get`) reports status,
+    progress, timestamps, terminal `ApiTypeCommandResult` or `ApiTypeProblem`, result ref, and
+    `expiresAt`. Contract doc fixes single-transaction vs per-item failure isolation; result files
+    download via `GET …/file` (`Authorization: Bearer`).
+
+- **Order of checks (`ADR-STACK-00010` pt 13):**
+  1. Operation permission independent of records → `403` (`/problems/operation-not-permitted` or
+     `/problems/access-denied`) **without loading database rows**;
+  2. Read scope of targets and refs in `expected`/`data` (subject to shared ref rules in
+     `docs/design/`) → `404` (`/problems/not-found`) for anything missing or outside read scope;
+  3. `expected` versions (all checked up front) → `409` (`/problems/stale-version`);
+  4. Action permission on the visible record → `403` (every `403` audited in its own transaction,
+     including during preview);
+  5. Record state and business rules → `422` / `409`.
+
+- **Side effects via outbox (`ADR-STACK-00010` pt 4):**
+  - Never call external systems inside the command transaction. Enqueue emails, webhooks, and outbound
+    events into an outbox table in the **same transaction**, and process after commit with
+    at-least-once delivery and a stable item ID for recipient deduplication (storing status, attempts,
+    last error code without payload values; log `ERROR` once at boundary when retries exhaust).
+
+- **Request identity `meta.requestId` (`ADR-STACK-00011` pts 1, 4, 6, 8):**
+  - Every command (`ApiTypeCommandMeta`) and read (`ApiTypeRequestMeta`) body carries optional
+    `requestId` (`String` with `@Schema(format = "uuid")`, never `UUID` — `ModelRulesTest` rejects
+    `UUID.class` and ADR-STACK-00011 pt 1 forbids turning an invalid value into HTTP 400). Shared clients
+    send it always (once per user confirmation on commands, per call on reads; reused only on
+    automatic HTTP retry). Missing or invalid values never fail validation — the backend generates a
+    UUID at ingress and propagates it to logs, audit, history, outbox, jobs, `ApiTypeCommandResult`,
+    and `ApiTypeProblem`.
+
+- **Error responses, concurrency and problem declarations (`2026-11-19-contract-error-responses.md`, `ADR-STACK-00004` pts 9–10, 14):**
+  - Every operation declares all status codes it can return via `@ApiResponses`: error responses use
+    `application/problem+json` referencing one shared **`ApiTypeProblem`** schema (`type = /problems/<code>`,
+    `traceId` matching `X-Correlation-Id`, `requestId`, optional `reason` on `no-access`, and
+    `errors[]` of **`ApiTypeViolation`** `{ code, field, target, params, message }` — never a
+    separate `ValidationProblem` type). `401` declares an empty body (omit `@Content`).
+  - `422` field/input errors; `400` unreadable body (or invalid path/query type on technical/transfer
+    endpoints); `403` split between `/problems/no-access` (`reason`: `UNPAIRED`, `NO_ROLE`, …) and
+    action/operation `/problems/operation-not-permitted` or `/problems/access-denied`; `404` missing or
+    outside read scope; `409` distinct `stale-version` (versions travel in body, never `ETag`/`If-Match`,
+    no retry) vs business `rule-violation`. No submitted values, SQL, or exception class names in error
+    messages. No `423`, no `429`. Mechanics: `be-problem-details-rfc9457`.
 
 ## 3. Exporting the spec (`api-spec`)
 
@@ -151,6 +276,9 @@ model** and reading the documents from springdoc (ADR-STACK-00003, point 2). Tem
 - **Jackson 2 exception:** swagger-core resolves types with Jackson 2, so `api-spec` (and only
   `api-spec`) has Jackson 2 on its classpath. Every other module uses Jackson 3 only
   (`be-maven-reactor`).
+- **No schema renaming on export:** `SpecExportConfiguration` never renames schemas — each schema
+  keeps its `ApiType…` simple class name (`SpecDocumentTest` checks that `components.schemas` is a
+  subset of non-root `app.api..` simple class names).
 - **Determinism** (the CI freshness check depends on it): in `application.yml` set
   `springdoc.api-docs.version: openapi_3_0`, `springdoc.writer-with-order-by-keys: true`,
   `springdoc.writer-with-default-pretty-printer: true`; a global customizer forces
@@ -189,28 +317,89 @@ change under control (ADR-STACK-00003, point 6). Configuration: `backend/openapi
 | `useSpringBoot4`, `useJackson3` | `true` | Boot 4, `tools.jackson` |
 | `useBeanValidation` | `true` | constraints from the spec |
 | `openApiNullable` | `false` | nullability by `nullable: true`, no `JsonNullable` |
-| `modelNameSuffix` | `Dto` | `ProjectDto` never clashes with the domain `Project` |
+| `modelNameSuffix` | `DtoGen` | `ApiTypeProjectDtoGen` never clashes with domain `Project` and marks generated models (`ADR-STACK-00013`) |
+| `apiNameSuffix` | `ApiGen` | `UsersApiGen`, `UsersApiGenController`, `UsersApiGenDelegate` (requires tags without `Api`) |
 | `hideGenerationTimestamp` | `true` | deterministic output |
 | `skipValidateSpec` | `false` | spec validation is never switched off (ADR-STACK-00003) |
 | supporting files | `ApiUtil.java` only | full supporting files add a second `@SpringBootApplication` |
 | `templateDirectory` | `backend/openapi-templates-customization/JavaSpring` | [template-customizations.md](template-customizations.md) |
+| `useOneOfInterfaces` | `true` | `oneOf` families become interfaces |
+| `containerDefaultToNull` | `true` | a nullable list stays `null`, never an empty list |
+| `additionalItemsAnnotations` | `@NotNull` | list items are `List<@NotNull …>`: a `null` item is a 422 `REQUIRED` (the generator drops it for `nullable` items, which the export never writes) |
 
-- Generated packages: `app.backend.api.generated.<area>` (+ `.model`), sources in
-  `backend/backend-service/target/generated-sources/`; never committed (ADR-STACK-00003, point 5).
+- **`year-month`** properties are generated as `java.time.YearMonth`.
+- **Required + nullable property:** no `@NotNull` (null is a valid value); a missing key is a 422 `REQUIRED` via
+  `@RequiredKeys` (lib-web `app.lib.web.validation`), generated by the customized `pojo.mustache`
+  (presence tracking, [template-customizations.md](template-customizations.md)).
+
+- **Placement (`ADR-STACK-00013` points 4–5):**
+  - **Variant 1 (default — single implementing service):** generated server code lives in
+    `app.backend.api.generated.<area>` (+ `.model`) under `backend/backend-service/target/generated-sources/`,
+    never committed (ADR-STACK-00003, point 5), and picked up by `@SpringBootApplication` component scan.
+  - **Variant 2 (multiple services implementing the same server code):** only when more than one
+    service implements the **same** generated server code (using Variant 2 without that scenario is a
+    review finding). Code moves to a shared library under `app.generated.<area>` (non-nested spec
+    packages with `.model` as the only subpackage), explicitly registered on a separate
+    `@Configuration` class (never on `@SpringBootApplication`) via an anchor class scan. The exact
+    anchor class shape and template customizations for Variant 2 are not decided yet — a batch
+    meeting that scenario MUST stop and ask for a template change.
+  - **Calling service (`ADR-STACK-00013` point 5):** a service that only calls another service's API
+    generates its own client or models (`*DtoGen`) in its own per-spec package — it never depends on
+    a Variant 2 server library (whose controllers/delegates would expose `501` endpoints).
 - Tolerating unknown enum values on input (ADR-STACK-00004, point 6) needs a generator setting: open
   (decided by the architecture owner in `docs/design/`); until then do not add one on your own.
 
 ## 5. Implementing the delegate
 
-The generated `...ApiController` calls the `...ApiDelegate`. Its implementation is the **API
-adapter**: map `...Dto` <-> domain with a MapStruct mapper, call **one** service method, wrap the
+The generated `...ApiGenController` calls the `...ApiGenDelegate`. Its implementation is the **API
+adapter**: map `ApiType...DtoGen` <-> domain with a MapStruct mapper, call **one** service method, wrap the
 result in `ResponseEntity`. No business logic, no `@Transactional`, no repositories here.
+
+Domain module example — one read (`POST .../search`) and one command (`POST .../approve`) on `ProjectsApiGenDelegate`:
+
+```java
+package app.backend.project.api;
+
+import app.backend.api.generated.main.ProjectsApiGenDelegate;
+import app.backend.api.generated.main.model.ApiTypeApproveProjectCommandDtoGen;
+import app.backend.api.generated.main.model.ApiTypeCommandResultDtoGen;
+import app.backend.api.generated.main.model.ApiTypeProjectSearchRequestDtoGen;
+import app.backend.api.generated.main.model.ApiTypeProjectSearchResultDtoGen;
+import app.backend.project.service.ProjectService;
+import app.lib.security.AppAuthentication;
+import app.lib.security.Roles;
+// lombok, ResponseEntity, PreAuthorize, Component imports omitted
+
+@Component
+@RequiredArgsConstructor
+public class ProjectsApiDelegateImpl implements ProjectsApiGenDelegate {
+
+    private final ProjectService projectService;
+    private final ProjectApiMapper mapper;
+
+    @Override
+    @PreAuthorize(Roles.HAS_USER)
+    public ResponseEntity<ApiTypeProjectSearchResultDtoGen> searchProjects(ApiTypeProjectSearchRequestDtoGen body) {
+        var page = projectService.search(mapper.toQuery(body), AppAuthentication.current());
+        return ResponseEntity.ok(mapper.toSearchDto(page));
+    }
+
+    @Override
+    @PreAuthorize(Roles.HAS_ADMIN)
+    public ResponseEntity<ApiTypeCommandResultDtoGen> approveProject(ApiTypeApproveProjectCommandDtoGen body) {
+        var result = projectService.approve(mapper.toCommand(body), AppAuthentication.current());
+        return ResponseEntity.ok(mapper.toResultDto(result));
+    }
+}
+```
+
+Status-endpoint exception (`GET /api/users/me`):
 
 ```java
 package app.backend.user.api;
 
-import app.backend.api.generated.main.UsersApiDelegate;
-import app.backend.api.generated.main.model.UserResponseDto;
+import app.backend.api.generated.main.UsersApiGenDelegate;
+import app.backend.api.generated.main.model.ApiTypeUserResponseDtoGen;
 import app.backend.user.service.UserAccessService;
 import app.lib.security.AppAuthentication;
 import app.lib.security.Roles;
@@ -218,23 +407,25 @@ import app.lib.security.Roles;
 
 @Component
 @RequiredArgsConstructor
-public class UsersApiDelegateImpl implements UsersApiDelegate {
+public class UsersApiDelegateImpl implements UsersApiGenDelegate {
 
     private final UserAccessService userAccessService;
     private final UserApiMapper mapper;
 
     @Override
     @PreAuthorize(Roles.HAS_ENTRY)
-    public ResponseEntity<UserResponseDto> getMe() {
+    public ResponseEntity<ApiTypeUserResponseDtoGen> getMe() {
         var profile = userAccessService.loadProfile(AppAuthentication.current());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(mapper.toDto(profile));
     }
 }
 ```
 
-- The `...Impl` name is allowed because the interface is generated (ADR-STACK-00001, point 7: a service
-  interface exists only when a tool generates it, at a module or external-system boundary, or when
-  there are several implementations; otherwise a concrete class).
+- Hand-written delegate implementations keep the `...ApiDelegateImpl` name without `Gen` (only
+  generated code carries `DtoGen`/`ApiGen`; ArchUnit relies on `*ApiDelegateImpl` to enforce
+  `@PreAuthorize`). The `...Impl` name is allowed because the interface is generated (ADR-STACK-00001,
+  point 7: a service interface exists only when a tool generates it, at a module or external-system
+  boundary, or when there are several implementations; otherwise a concrete class).
 - Every public delegate method carries `@PreAuthorize` with a role constant
   (`be-oauth2-resource-server`); ArchUnit checks it (`be-archunit-rules`).
 - Every operation the delegate does not override answers `501 Not Implemented`; if the delegate
@@ -244,9 +435,11 @@ public class UsersApiDelegateImpl implements UsersApiDelegate {
 
 ## 6. Guards
 
-Freshness check of `specs/`, Spectral lint, round-trip compilation, ArchUnit over model, generated
-classes and backend, `oasdiff` compatibility with the `api-breaking` label, locked generator
-config — table and open points in [guards.md](guards.md). All green in `./mvnw -B -ntp verify`.
+Freshness check of `specs/`, Spectral lint, round-trip compilation, `ModelRulesTest`, `SpecDocumentTest`,
+ArchUnit over backend, `oasdiff` + `removed_schemas` compatibility (renaming any `ApiType*` schema is
+a breaking change requiring the `api-breaking` label, ADR-STACK-00013 point 7), and locked generator
+config — table and open points in [guards.md](guards.md). All green in `./mvnw -B -ntp verify` and
+`backend/scripts/api-guards.sh`.
 
 ## 7. Generator template customizations
 
@@ -257,7 +450,12 @@ with Lombok constructors on generated DTOs) and the upgrade procedure:
 ## Gotchas
 
 - Agent edits `specs/**` or generated sources - change the model and rebuild
-- Agent makes `backend-service` implement the `api-model` interfaces - implement the generated `...ApiDelegate`
+- Agent makes `backend-service` implement the `api-model` interfaces - implement the generated `...ApiGenDelegate`
+- Agent uses `ApiType` outside `api-model` and generated code (`ApiType*DtoGen` on BE, `ApiType*` on FE), or puts `DtoGen`/`ApiGen` on hand-written classes - domain/row/entity/service/mapper names never carry `ApiType` or `Gen`
+- Agent renames a schema via `@Schema(name = ...)` or in `SpecExportConfiguration` - schema name must equal the `ApiType*` simple class name
+- Agent omits `@Tag`, puts multiple tags, or includes `Api` in a tag name - every operation needs exactly one tag without `Api`
+- Agent chooses Variant 2 (`app.generated`) without multiple implementing services, or invents a Variant 2 anchor shape - Variant 1 is default; stop and ask for a template change
+- Agent renames an `ApiType*` schema without `api-breaking` - schema renames are breaking changes (`ADR-STACK-00013` point 7)
 - Agent writes a hand-made `@RestController` for an API operation - operations come only from the spec
 - Agent leaves a delegate method without `@PreAuthorize` - every operation needs a concrete role
 - Agent types an ID as `String`/`UUID`/`Integer`, or a number as `string` - `Long` with the 2^53-1 maximum; `BigDecimal` for exact values
@@ -266,7 +464,9 @@ with Lombok constructors on generated DTOs) and the upgrade procedure:
 - Agent puts `@Transactional`, repositories or rules in the delegate - map and call one service method
 - Agent adds `/v1/` to paths or uses OpenAPI 3.1 features - no path version, spec is 3.0.3
 - Agent answers validation errors with 400 - field errors are 422, unreadable input 400
-- Agent puts search terms in query parameters - `POST .../search`
+- Agent uses `@GetMapping`/`PUT`/`PATCH`/`DELETE` or `list…` for domain data, adds separate preview endpoints, or calls external systems inside a transaction - reads use `POST …/get|search`, commands `POST …/<verb-phrase>` with `meta.dryRun`, and side effects go through the outbox
+- Agent forgets `@ApiResponses` (with `ApiTypeProblem` for 4xx except empty `401`) or defines a second problem schema (`ValidationProblem`) - declare every error response on the operation with one shared `ApiTypeProblem`/`ApiTypeViolation`
+- Agent puts search terms in query parameters - `POST .../search` with `meta` in the body
 - Agent forgets to commit the regenerated spec - CI freshness check fails
 - Agent adds Jackson 2 to a module other than `api-spec` - Jackson 3 everywhere else
 

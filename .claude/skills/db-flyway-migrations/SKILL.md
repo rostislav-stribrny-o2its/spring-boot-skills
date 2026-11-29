@@ -17,7 +17,7 @@ patterns, baselining and concurrent branches in [migration-patterns.md](migratio
 This skill describes the stack default (ADR-STACK-00005); it applies unless an application ADR says
 otherwise. Application values (the person identifier) appear here only as marked examples.
 
-**Step 0 — load the application supplement.** Before applying any value marked *example*, list
+**Step 0 — load the application supplement.** Before applying this skill, list
 `.agents/skills/app-*/SKILL.md` and load every one whose description names this skill. Such a
 supplement (an application skill, name prefix `app-`) carries the application's values and
 overrides this skill on the same point.
@@ -132,7 +132,8 @@ REVOKE UPDATE, DELETE ON notifications FROM "${runtime_role}";
 <app-module>/src/main/resources/db/migration/
 
 V<NNNNN>__<description>.sql     ← versioned, five digits, run once
-R__<description>.sql            ← repeatable: views and objects re-created as a whole
+V<NNNNN>.<n>__<description>.sql ← versioned on a support line only (see "Release lines")
+R__<description>.sql            ← repeatable: views, functions, procedures re-created as a whole
 
 V00001__grant_runtime_role.sql
 V00002__create_order_status.sql
@@ -144,16 +145,20 @@ R__order_summary_view.sql
 - Version is always **five digits with leading zeros** (`V00042__`) so files sort correctly in every
   tool; Flyway reads `00042` as version 42.
 - Double underscore `__` between version and description; `_` for spaces in the description.
-- Versions are sequential; never go back and fill gaps.
+- Versions are sequential; never go back and fill gaps. A new `V<NNNNN>__` is above every version of
+  the base (`backend/scripts/migration-guard.sh`).
 - **Forward only** (ADR-STACK-00005 point 11): no `U…` undo files. A mistake is fixed by a new migration
   (`V00043__fix_…`), never by editing or reverting the deployed one.
 - **A migration that has run in any shared environment is never modified** — not even a comment
   (the checksum changes and every environment fails validation).
   Nor deleted, also when the change that added it is reverted: an undo is a new `V` file. The
   guard `backend/scripts/migration-guard.sh` (CI) fails a branch that deletes or edits a `V` file of
-  `main` (RULE-014).
-- `R__` only for objects dropped and re-created as a whole (views, functions used by views). Tables,
-  columns, constraints and reference data always go into `V` migrations.
+  `main` (RULE-014), and a new one that leaks a session timeout (DB-012).
+- `R__` only for objects dropped and re-created as a whole: views, functions and procedures (`CREATE OR
+  REPLACE`; a changed signature or return type drops the old signature first). Tables, columns,
+  constraints and reference data always go into `V` migrations. Flyway reruns an `R__` whenever its
+  checksum changes, after all versioned migrations of the run, so a `V` migration of the same run never
+  relies on the new body.
 - **Module prefix.** A migration creating or renaming objects of a module with a declared prefix follows
   `db-design-postgres-tables` (section "Naming").
 - The ShedLock table of an application is an ordinary `V` migration of that application, in its own
@@ -162,6 +167,30 @@ R__order_summary_view.sql
   table: `DROP INDEX CONCURRENTLY IF EXISTS <new index>` first, then a plain `CREATE INDEX CONCURRENTLY` (never `IF NOT EXISTS`: a failed concurrent build leaves an INVALID index of that name, which the rerun would keep), then `DROP INDEX CONCURRENTLY` of the index it replaces, all in its own `V` file, plus a sibling
   `<same file name>.sql.conf` containing `executeInTransaction=false`. Flyway's PostgreSQL transactional lock is already off (`backend/scripts/db.sh`,
   `dockerfiles/Dockerfile.db-migrate`, both `application.yaml`); nothing more to configure.
+
+## Release lines (support line and `main`)
+
+A support line (`support/<line>`, its `delivery/…` and `hotfix/…` branches) and `main` both add
+migrations; changes flow forward only (support line → `main`). Every database reaching `main` migrates
+in one automatic run of `backend/scripts/db.sh migrate`: production coming from the line, a fresh
+database and a database of `main` that already ran higher versions (rebuilding one is coordinated
+manual work, never assumed). Proven by `backend/backend-service/src/test/java/app/backend/FlywayReleaseLinesIT.java`.
+
+- **Name on the line:** the line's last version plus a sub-number, `V00030.1__…`, `V00030.2__…` (Flyway
+  reads `00030.1` as 30.1, between 30 and 31). `main` keeps `V<NNNNN>__`.
+- **Guarded on the line, always:** the migration runs only on the shape it was written for (a `DO` block
+  checking `information_schema`, `IF EXISTS`), so a database of `main` that already refactored the area
+  takes it as a no-op. Its author knows `main`'s model, needed for the port anyway.
+- **The forward merge carries the file into `main` unchanged** (RULE-014): production validates after the
+  upgrade, and a fresh database takes production's path (30 → 30.1 → 31 …).
+- **`main`'s adaptation is a new migration (port)** after `main`'s latest version, in the same forward
+  merge, written to converge: the same result whether the line migration ran before `main`'s refactoring
+  (production, fresh database) or as a no-op after it.
+- **`outOfOrder=true`** wherever Flyway runs (`backend/scripts/db.sh`, `spring.flyway.out-of-order`, the
+  `db-migrate` image `dockerfiles/Dockerfile.db-migrate`, `FLYWAY_OUT_OF_ORDER`),
+  so a database of `main` ahead of the line takes `V00030.1` after the merge.
+- **Functions, procedures, views:** one `R__` file per object; a change on both lines is merged as text by
+  git (both edits in one file, a conflict resolved by a person), and Flyway reruns it on both lines.
 
 ## Example Migrations
 
@@ -249,21 +278,28 @@ R__testdata_90_demo.sql
 
 Every pull request that touches `db/migration` or `db/testdata` runs:
 
-1. **Format and duplicates** — every file matches `V\d{5}__[a-z0-9_]+\.sql` or `R__[a-z0-9_]+\.sql`,
-   and no version appears twice. Two branches each adding `V00042__` collide only after merge.
+1. **Format and duplicates** (`backend/scripts/migration-guard.sh`) — every file below a service's
+   `db/migration/` (subfolders included, as Flyway scans them; one version sequence per service) matches
+   `V\d{5}(\.\d+)?__[a-z0-9_]+\.sql` (`.sql.conf` beside it) or `R__[a-z0-9_]+\.sql`, no version and no `R__`
+   slug appears twice, a new `V<NNNNN>__` is above every version of the base and a new `V<NNNNN>.<n>__` sits next to its
+   `V<NNNNN>__`. CI runs it on the PR's head against `origin/<base>`: a second branch taking a used version
+   fails before merge (a duplicate once updated from its base; before that, "the branch is behind `<base>`,
+   update it from `<base>`").
 2. **`flyway validate`** against the migrations of the target branch.
 3. **Empty database** — all migrations from `V00001` on PostgreSQL 18 in Testcontainers, as owner,
    with the runtime role existing (as the admin script creates it); then the test-data scripts twice
    (idempotence).
-4. **Upgrade from the last release** — migrate to the last released version, then apply the new ones.
+4. **Upgrade from the last release** — migrate to the last released version, then apply the new ones;
+   with a support line: migrate to the line's tip, then `main` (production's path, see "Release lines").
 5. Integration tests against the migrated database (`be-spring-testing-persistence`), connected as the
    runtime role where the test checks rights and the `search_path`.
 6. The TEST/PROD configuration check from "Reference data vs. fictitious data".
 
 ## Gotchas
 
-- Agent applies an example value without loading the `app-` supplement that names this skill — Step 0 first: list `.agents/skills/app-*/SKILL.md`
+- Agent applies the skill without loading the `app-` supplement that names it — Step 0 first: list `.agents/skills/app-*/SKILL.md`
 - Agent names files `V1__…`, `V2.1__…` or with a single `_` — five digits and `__`: `V00001__`
+- Agent numbers a support-line migration `V<next>__`, writes it unguarded, or rewrites it in the forward merge — `V<line's last>.<n>__`, guarded on its shape, carried unchanged, `main` gets a port
 - Agent writes an undo migration or edits a deployed one — fix forward with a new `V` migration
 - Agent lets the application connect as the schema owner — runtime role in `spring.datasource`, owner only in `spring.flyway.user`
 - Agent leaves the runtime `search_path` at the default — `spring.datasource.hikari.schema`; otherwise "relation does not exist"

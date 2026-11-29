@@ -21,7 +21,7 @@ This skill describes the stack default (ADR-STACK-00006);
 it applies unless an application ADR says otherwise. Application values (the range of test person
 identifiers) appear here only as marked examples.
 
-**Step 0 — load the application supplement.** Before applying any value marked *example*, list
+**Step 0 — load the application supplement.** Before applying this skill, list
 `.agents/skills/app-*/SKILL.md` and load every one whose description names this skill. Such a
 supplement (an application skill, name prefix `app-`) carries the application's values and
 overrides this skill on the same point.
@@ -51,7 +51,7 @@ overrides this skill on the same point.
 |---|---|---|
 | domain rules, value objects, mappers, converters, the token converter | plain JUnit 5 + AssertJ, no Spring | `*Test` |
 | service orchestration with collaborators hard to set up | JUnit + Mockito | `*Test` |
-| security rules of one API area (filter chain, `@PreAuthorize`) | `@WebMvcTest(<Tag>ApiController.class)` + `@Import(<Tag>ApiDelegateImpl.class, LibSecurityConfiguration.class)` | `*Test` |
+| security rules of one API area (filter chain, `@PreAuthorize`) | `@WebMvcTest(<Tag>ApiGenController.class)` + `@Import(<Tag>ApiDelegateImpl.class, LibSecurityConfiguration.class)` | `*Test` |
 | API operation (contract, status, Problem Details, validation, authorization) | `MockMvcTester` through the generated controller, the delegate and the real service, shared context | `*IT` |
 | repository, `JdbcClient` query, aggregate mapping, constraint, `search_path` | through the real repository, shared context | `*IT` |
 | flow across layers incl. transactions | through HTTP or the service, shared context | `*IT` |
@@ -67,6 +67,7 @@ overrides this skill on the same point.
   **what must remain unchanged** and include a test that fails against the previous behaviour while
   keeping the existing regression suite green.
 - **PostgreSQL 18 in Testcontainers** — the image of docker-compose; never H2.
+- **Package:** which tests sit in the test root and which in a module's package: BACKEND-010.
 
 ## The shared IT base classes — one Spring context per application
 
@@ -105,15 +106,16 @@ class TestcontainersConfiguration {
 }
 
 final class TestImages {   // the one place in test code; same references (tag@digest) as docker-compose.yml
-    static final String POSTGRES = "postgres:18.6-trixie@sha256:<digest from docker-compose.yml>";
+    static final String POSTGRES = "postgres:18.7-trixie@sha256:<digest from docker-compose.yml>";
     static final String KEYCLOAK = "quay.io/keycloak/keycloak:<tag@digest from docker-compose.yml>";
     static final String KEYCLOAK_CONFIG_CLI = "adorsys/keycloak-config-cli:<tag@digest from docker-compose.yml>";
     private TestImages() { }
 }
 ```
 
-- `TestImages` is the only place in test code that names an image; a change of the image in
-  `docker-compose.yml` changes it in the same pull request.
+- `TestImages` is the only place in `backend-service` test code that names an image (`scheduler-service`:
+  `AbstractSchedulerIT.POSTGRES_IMAGE`); a change of the image in `docker-compose.yml` changes it in the
+  same pull request, and `TestImagesMatchComposeTest` in each module fails `verify` on a drift.
 - `db/test-admin.sql` repeats the statements of the DB admin script (schemas, owner and runtime
   roles) with test passwords; Flyway migrates the container at context start, so ITs run against
   the real schema with the real grants and `search_path` (`db-flyway-migrations`).
@@ -126,7 +128,7 @@ final class TestImages {   // the one place in test code; same references (tag@d
 - No `withReuse(true)` in CI; containers are cleaned up by Testcontainers at JVM exit.
 
 **`scheduler-service`** has `AbstractSchedulerIT`: `@SpringBootTest`, **no** `@AutoConfigureMockMvc`
-(it has no API). It holds one static `PostgreSQLContainer` (pinned `postgres:18` image) started in a
+(it has no API). It holds one static `PostgreSQLContainer` (`POSTGRES_IMAGE`, the tag@digest of `docker-compose.yml`) started in a
 static initializer that also creates the owner and runtime logins and the service's schema; a
 `@DynamicPropertySource` points `spring.datasource.*` at the owner login, enables Flyway and sets every
 job cron to `-`, so no job runs unless a test enables the sample job. Grant tests connect as the
@@ -227,7 +229,7 @@ Plus the Boot 4 test starter of each technology (`spring-boot-starter-webmvc-tes
 into the parent POM (`be-maven-reactor`).
 
 ## Gotchas
-- Agent applies an example value without loading the `app-` supplement that names this skill — Step 0 first: list `.agents/skills/app-*/SKILL.md`
+- Agent applies the skill without loading the `app-` supplement that names it — Step 0 first: list `.agents/skills/app-*/SKILL.md`
 - Agent stops to ask for the test range of person identifiers — use the repository's or the supplement's range, else one that cannot collide with real identifiers, stated in the PR
 - Agent names a test `…Tests` or puts a container into a `*Test` — `*Test` = no Docker, `*IT` = base class/containers
 - Agent uses a meta-annotation (`@AppTest`) or a bare `@SpringBootTest` on an IT — extend `AbstractIT` / `AbstractSchedulerIT`
@@ -235,7 +237,7 @@ into the parent POM (`be-maven-reactor`).
 - Agent uses H2 or an embedded database — PostgreSQL 18 in Testcontainers
 - Agent uses `@MockBean` — removed in Boot 4; `@MockitoBean` / `@MockitoSpyBean`
 - Agent adds `@MockitoBean`, `properties` or `@DynamicPropertySource` in an IT subclass — new context; move it to the base class
-- Agent writes a second image tag next to `TestImages` — one constant, equal to docker-compose
+- Agent writes a second image tag next to `TestImages` — one constant per module, equal to docker-compose (`TestImagesMatchComposeTest`)
 - Agent uses `@DataJpaTest` or JPA test utilities — the base has no JPA
 - Agent uses `TestRestTemplate` by habit — `RestTestClient` (`@AutoConfigureRestTestClient`) or `MockMvcTester`
 - Agent signs its own JWTs in tests of a resource server — fakes built by the real converter, one Keycloak IT for real tokens

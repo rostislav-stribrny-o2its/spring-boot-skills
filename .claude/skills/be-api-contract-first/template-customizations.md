@@ -36,9 +36,46 @@ feature change.
   2. delete the generated no-argument constructor and the "Constructor with only required
      parameters" block - they would clash with the Lombok constructors.
 
-  The block applies only to sanitized class names; `modelNameSuffix: Dto` makes every model
-  class sanitized. The original `@JsonTypeName` lines stay. These are the only Lombok annotations
-  in generated code (`be-lombok`); never `@Data`. Not yet verified by a build in this repository.
+  The block applies only to sanitized class names; `modelNameSuffix: DtoGen` makes every model
+  class sanitized (`apiNameSuffix: ApiGen` suffixes generated API interfaces/controllers/delegates). The original `@JsonTypeName` lines stay. These are the only Lombok annotations
+  in generated code (`be-lombok`); never `@Data`.
+
+- **`pojo.mustache`, presence tracking:** a missing required + nullable key is a 422 `REQUIRED`, an
+  explicit `null` is accepted (the generator already emits no `@NotNull` for such a property). Every
+  piece, each in its own BEGIN/END markers, re-applied on every generator upgrade:
+  1. `@lombok.NoArgsConstructor(onConstructor_ = @JsonCreator)`: without it Jackson 3 deserializes
+     through the all-args constructor, the setters never run and no presence is recorded;
+  2. `@RequiredKeys({...})` (lib-web `app.lib.web.validation`) lists the required + nullable JSON
+     keys; its validator only checks them against `presentKeys()`;
+  3. `implements KeyPresence` replaces the `{{#-first}} implements` of `x-implements`;
+  4. the `@JsonIgnore` field `presentKeys` (final, initialized, so the Lombok all-args constructor
+     skips it) and its `@JsonIgnore` accessor, only on a class without `{{#parent}}` (a subtype
+     inherits them, so every setter records into the one set the validator reads);
+  5. the setter and the fluent setter of a required + nullable property add its key through
+     `presentKeys()`.
+  Guards: `RequiredKeysGuardTest` (spec ↔ `@RequiredKeys`), `GeneratorOutputTest` (fixture spec).
+
+- **`api.mustache`**: the generated `@RequestMapping` carries no `produces` (both the
+  `singleContentTypes` and the default branch); `consumes` stays. Every operation declares its errors
+  as `application/problem+json`, so the generator would list them in `produces` and an operation
+  without a success body (`204`) would answer `406` to `Accept: application/json` before the
+  delegate runs. Success bodies negotiate from the return type, errors from `GlobalProblemHandler`.
+  Copy the original of the pinned version, wrap `@RequestMapping( … )` in the BEGIN/END block and
+  delete both `{{#hasProduces}},` + `produces = { … }{{/hasProduces}}` parts: the one starting at
+  the end of the `value` line (whose `produces` line goes away) and the one starting after
+  `{{^singleContentTypes}}` (its `produces` line goes away); `{{#hasConsumes}},` then follows
+  `{{#singleContentTypes}}` and `{{^singleContentTypes}}` directly. Guard: `CounterControllerIT` sends `Accept: application/json` to a `204`
+  operation and to its error.
+
+## Generator settings in `backend/openapi-generator.json`
+
+- **`typeMappings: { "UUID": "String" }`**: `meta.requestId` is optional and an invalid value is
+  replaced by a server-generated one, never answered `400`; a `java.util.UUID` field would fail in
+  Jackson before the delegate runs (ADR-STACK-00011, point 1).
+- **`schemaMappings: { "ApiTypeNoData": "app.backend.command.api.NoDataDto" }`**: an object without
+  properties would be generated as `Object`, which `ArchitectureTest` `generatedDtosHaveTypedFields`
+  forbids; the hand-written `NoDataDto` stands for "no common command data" (`data` of commands such
+  as `removeCounters`).
 
 ## Switching
 

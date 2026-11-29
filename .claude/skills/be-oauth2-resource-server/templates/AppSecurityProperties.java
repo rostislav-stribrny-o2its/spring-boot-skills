@@ -17,6 +17,6 @@ public record AppSecurityProperties(
         @NotBlank String clientId,        // expected azp: the frontend client
         @NotBlank String principalClaim,  // claim identifying the person (example: personal_number)
         @NotBlank String entryRole,       // Keycloak role that admits a user (example: app-user)
-        String roleClientId,              // client whose client roles are read; null = realm roles only
+        @NotBlank String roleClientId,    // client whose client roles are read: always the API audience
         @DefaultValue("/api/users/me") @NotBlank String mePath) {  // status endpoint = the contract's path (ADR-STACK-00003; example: /api/users/me)
 }

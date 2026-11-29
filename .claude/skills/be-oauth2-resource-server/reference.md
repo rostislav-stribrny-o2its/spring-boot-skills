@@ -26,34 +26,34 @@ CREATE TABLE persons (                                   -- example name; the pe
 );
 
 CREATE TABLE roles (                                     -- business roles; code = authority after Roles.normalize
-    id          SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id          BIGINT GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991) PRIMARY KEY,
     code        VARCHAR(64) NOT NULL UNIQUE,             -- never ENTRY or ACTIVE (reserved)
     name        VARCHAR(128) NOT NULL,
     description VARCHAR(500)
 );
 
 CREATE TABLE permissions (                               -- display codes the frontend mirrors; the backend authorises by role
-    id          SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id          BIGINT GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991) PRIMARY KEY,
     code        VARCHAR(64) NOT NULL UNIQUE,             -- example: 'users:read'
     description VARCHAR(500)
 );
 
 CREATE TABLE role_permissions (
-    role_id       SMALLINT NOT NULL REFERENCES roles (id) ON DELETE CASCADE,
-    permission_id SMALLINT NOT NULL REFERENCES permissions (id) ON DELETE CASCADE,
+    role_id       BIGINT NOT NULL REFERENCES roles (id) ON DELETE CASCADE,
+    permission_id BIGINT NOT NULL REFERENCES permissions (id) ON DELETE CASCADE,
     PRIMARY KEY (role_id, permission_id)
 );
 
 CREATE TABLE person_roles (
-    person_id BIGINT   NOT NULL REFERENCES persons (id) ON DELETE CASCADE,
-    role_id   SMALLINT NOT NULL REFERENCES roles (id) ON DELETE CASCADE,
+    person_id BIGINT NOT NULL REFERENCES persons (id) ON DELETE CASCADE,
+    role_id   BIGINT NOT NULL REFERENCES roles (id) ON DELETE CASCADE,
     PRIMARY KEY (person_id, role_id)
 );
 ```
 
 Role and permission rows are reference data: insert them in the same `V` migration with
 `ON CONFLICT (code) DO NOTHING`. The role codes come from the application's role analysis; until it
-exists, create exactly one role (example: `User`) so that a fictitious person can become `ACTIVE`.
+exists, create exactly one role (example: `USER`, UPPER_SNAKE_CASE like every code) so that a fictitious person can become `ACTIVE`.
 The standard audit columns `created_by`/`updated_by` (`db-design-postgres-tables`) belong on
 `persons` too; the reference implementation does not have them yet.
 
@@ -76,7 +76,7 @@ public AccessDecision decide(String principal, String accountSubject) {     // r
     UserPersonRow p = person.get();
     if (accountSubject != null && !accountSubject.isBlank()) {
         if (p.accountSubject() == null) {
-            repository.bindAccountSubject(p.id(), accountSubject);   // first sign-in binds sub (audit only)
+            bindAccountSubject(p.id(), accountSubject);   // first sign-in binds sub: load the person aggregate, save it with the subject and updated_* (DB-005; updated_by = the person's own id)
         } else if (!p.accountSubject().equals(accountSubject)) {
             log.warn("Token subject differs from the subject bound to person id={}", p.id());   // no deny
         }
@@ -111,7 +111,7 @@ permission codes (both sorted) and return the profile.
 
 ## 3. `GET /api/users/me` — `200` body
 
-API model record (`app.api.main.user.UserResponse`; generated `UserResponseDto`):
+API model record (`app.api.main.user.ApiTypeUserResponse`; generated `ApiTypeUserResponseDtoGen`):
 
 | Field | Java (model) | Meaning |
 |---|---|---|
