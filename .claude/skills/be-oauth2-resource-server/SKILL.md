@@ -201,7 +201,7 @@ public ResponseEntity<ApiTypeOrderDtoGen> updateOrder(Long id, ApiTypeUpdateOrde
   one role (example: `USER`) so a person can be `ACTIVE`. Where the repository already has `Roles`,
   the repository's `Roles` wins: use its constants and expressions as they are; a new role is a
   change of that class, never a second constant with the same meaning. Constants are normalised codes (database codes are
-  already UPPER_SNAKE_CASE, `ADMIN`; Keycloak `app-user` → `APP_USER`); `ENTRY` and `ACTIVE` are reserved names a role code must not take.
+  already UPPER_SNAKE_CASE, `ADMIN`; Keycloak `opereta-user` → `OPERETA_USER`); `ENTRY` and `ACTIVE` are reserved names a role code must not take.
 - Data scope (only the user's unit or projects) is not a role check; it belongs in the query
   (`be-jdbc-client-reads`; the mechanism is still open — ADR-STACK-00005).
 
