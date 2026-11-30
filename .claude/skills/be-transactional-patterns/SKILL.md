@@ -26,6 +26,8 @@ description: >
   does not make writes to another database or an HTTP provider atomic.
 
 The snippets below are illustrative; domain classes and imports come from the application.
+Snippets that are not about audit omit the audit declaration a boundary write method carries
+(`be-archunit-rules`, "Audit declaration").
 Adapt the [service template](templates/TransactionalOrderService.java) and compare the
 [good](examples/good-transactional-service.java) and [bad](examples/bad-transactional-service.java)
 examples when editing a service.
@@ -37,6 +39,7 @@ examples when editing a service.
 public class OrderService {
 
     @Transactional // overrides readOnly for writes
+    @AuditDeclaration // boundary write: audited or @AuditExempt("<reason>"), ADR-STACK-00012 point 1
     public Order createOrder(CreateOrderCommand command) { // domain input, mapped from the generated ApiType…DtoGen
         inventoryService.reserve(command.items()); // participates in same TX
         return orderRepository.save(Order.from(command));
@@ -64,28 +67,32 @@ settings. Catching an inner failure does not clear its rollback-only marker; out
 may still throw `UnexpectedRollbackException`.
 
 `REQUIRES_NEW` needs another connection while the outer transaction retains its resources.
-Account for pool capacity and lock contention. Reserve independent commits for records
-that must survive a failed operation (for example, an attempted action), not a success
-audit row that claims a rolled-back order was created. Do not reference an uncommitted
-parent row from an independent audit transaction.
+Account for pool capacity and lock contention. Reserve independent audit commits for the
+records that must survive the operation's rollback: the `403` refusal and the audit of a read
+or an export (ADR-STACK-00012 point 2). The execution audit of an operation joins the
+operation's transaction, so a rolled-back operation or a preview leaves none. Do not reference
+an uncommitted parent row from an independent audit transaction.
 
 ```java
-// REQUIRES_NEW — for audit logging that must survive rollback
-@Transactional(propagation = Propagation.REQUIRES_NEW)
-public void logAuditEvent(AuditEvent event) {
-    auditRepository.save(event); // commits independently of parent TX
+// REQUIRES_NEW — the 403 refusal is audited although the operation rolls back
+@Component
+@RequiredArgsConstructor
+class DeniedAccessAuditRecorder implements AccessDeniedAuditHook {
+    private final AuditRepository auditRepository;
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordDenied(DeniedAccessEvent event) {
+        auditRepository.save(AuditEntity.denied(event)); // commits independently of the operation
+    }
 }
 
-// Illustrative: record an attempt for an existing order; failures are unchecked.
+// Illustrative: the execution audit joins the operation's transaction and rolls back with it.
 @Transactional
-public void processOrder(Order order) {
-    auditService.logAuditEvent(new AuditEvent("ORDER_START", order.getId()));
-    try {
-        // ... process, may throw
-    } catch (RuntimeException e) {
-        auditService.logAuditEvent(new AuditEvent("ORDER_FAILED", order.getId()));
-        throw e; // parent TX rolls back, audit TX already committed
-    }
+@AuditDeclaration
+public void approveOrder(Long id, long expectedVersion) {
+    Order order = orderService.approve(id, expectedVersion);
+    auditRepository.save(AuditEntity.executed("ORDER_APPROVED", order.id()));
 }
 ```
 
@@ -280,11 +287,17 @@ versus unchecked failures, inner rollback-only propagation, optimistic conflicts
 audit rollback, and listener behavior after commit and rollback. Use the production database
 engine for isolation and contention tests. A test-wide rollback can hide after-commit behavior.
 
+- **Concurrent identical commands** (ADR-STACK-00011 point 3; `*IT`, PostgreSQL, the test not
+  `@Transactional`; both calls released from one barrier so they overlap): exactly one is
+  executed and the other ends `409`. One test for an edit guarded by `expected`; one for a create
+  not declared unprotected (its protection per `be-api-contract-first`, Commands); a create
+  declared unprotected is not tested. Assert the persisted state and both responses.
+
 ## Gotchas
 - Agent removes repository transaction annotations - keep the unit of work and existing Spring Data behavior.
 - Agent treats AFTER_COMMIT as durable messaging - use an outbox or persistent publication registry for required delivery.
 - Agent uses readOnly for replica routing or write protection - neither follows from the flag alone.
-- Agent commits success audit entries with REQUIRES_NEW - commit them with the business mutation.
+- Agent commits success audit entries with REQUIRES_NEW - commit them with the business mutation (ADR-STACK-00012 point 2).
 - Agent suppresses optimistic-lock rollback or retries it - let it roll back; the client gets `409`, no retry.
 - Agent exempts a background write (job, takeover) from the optimistic lock (a targeted UPDATE without the version check, a second "user" version, a command that ignores a version a job moved) - every write checks and moves the version, through `save(...)` or in the same `JdbcClient` statement (ADR-STACK-00005 points 4 and 10); the client decides on the version it read and gets `409 /problems/stale-version` when the record changed in between, by a job, the API or another user.
 - Agent retries a deadlock more than once or inside the failed transaction - one retry, from a separate bean, fresh transaction.

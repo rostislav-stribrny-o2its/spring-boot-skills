@@ -126,6 +126,14 @@ creates the table:
 REVOKE UPDATE, DELETE ON notifications FROM "${runtime_role}";
 ```
 
+**Audit tables (ADR-STACK-00012 point 3):** the migration that creates an audit table revokes
+`UPDATE` and `DELETE` from the runtime role in the same file, as in the example (the default above
+grants them). A grants `*IT` proves it for every audit table: connected with plain JDBC as the login
+the application runs with, never the owner login (connection: `be-testing-conventions`), `INSERT`
+and `SELECT` succeed, `UPDATE` and `DELETE` fail with SQLSTATE `42501` (`insufficient_privilege`).
+Which tables are audit tables is the application's (its `app-*` skill); other tables are not covered
+by this duty.
+
 ## Location and File Naming
 
 ```

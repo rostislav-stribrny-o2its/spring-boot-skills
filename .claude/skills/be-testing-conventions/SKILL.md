@@ -4,7 +4,8 @@ description: >
   Java/Spring backend: use when writing or reviewing tests — which test goes where, *Test
   (Surefire) vs *IT (Failsafe), the shared IT base classes AbstractIT / AbstractSchedulerIT with
   PostgreSQL in Testcontainers, requirement tags, naming, contract tests for
-  every operation, ArchUnit, number boundaries, the security matrix and test data. Entry point; the
+  every operation, ArchUnit, number boundaries, the security matrix, command tests (rollback,
+  side effects after commit, preview) and test data. Entry point; the
   be-spring-testing-* skills hold the techniques.
 ---
 
@@ -77,7 +78,11 @@ Each application has one abstract base class; every `*IT` of that application ex
 ```java
 // backend-service, src/test/java/app/backend/AbstractIT.java
 @SpringBootTest(properties = {
+    "spring.datasource.username=app_api",                              // the runtime login of db/test-admin.sql
+    "spring.datasource.password=local-api-password",
     "spring.flyway.enabled=true",                                      // migrate at context start, as on LOCAL
+    "spring.flyway.user=app_owner",                                    // migrations as the owner login
+    "spring.flyway.password=local-owner-password",
     // OIDC variables: use the names from the project's .env.example; the prefix below is only an
     // EXAMPLE of a project prefix. Dummy values - fake tokens never reach them.
     "APP_OIDC_ISSUER_URI=http://issuer.test/realms/app",
@@ -99,9 +104,13 @@ class TestcontainersConfiguration {
         .withInitScript("db/test-admin.sql");   // schemas and roles, as the one-time DB admin script creates them
 
     @Bean
-    @ServiceConnection   // Boot wires the datasource; no @DynamicPropertySource for the database
     PostgreSQLContainer postgres() {
         return POSTGRES;
+    }
+
+    @Bean   // only the URL: @ServiceConnection would impose the container's admin user over the logins above
+    DynamicPropertyRegistrar postgresUrl(PostgreSQLContainer postgres) {
+        return registry -> registry.add("spring.datasource.url", postgres::getJdbcUrl);
     }
 }
 
@@ -119,6 +128,15 @@ final class TestImages {   // the one place in test code; same references (tag@d
 - `db/test-admin.sql` repeats the statements of the DB admin script (schemas, owner and runtime
   roles) with test passwords; Flyway migrates the container at context start, so ITs run against
   the real schema with the real grants and `search_path` (`db-flyway-migrations`).
+- The context connects as the **runtime login** (the application's own), Flyway as the owner login.
+  No `@ServiceConnection` on the database container: its connection details win over
+  `spring.datasource.username`, so every IT would run as the container's superuser and prove no
+  grant. `RuntimeLoginIT` guards it (`current_user` is the runtime login, not a superuser).
+- A grant test (`db-flyway-migrations`, "Grants in migrations") takes plain JDBC from the context's
+  `DataSource` (`dataSource.getConnection()`: the runtime login, Hikari's `schema` set, autocommit
+  on, so each statement that must fail runs alone) and asserts `SQLException#getSQLState()`, never
+  the message text. The reset in `@BeforeEach` runs as the same login, so it skips tables whose
+  `DELETE` is revoked; tests there assert on the rows they wrote.
 - **Every new `@MockitoBean`, `properties`, profile or `@DynamicPropertySource` in a subclass is a new
   context** (the PostgreSQL container stays one per JVM, `be-spring-testing-fast`). Shared mocks — e.g. the mail sender (`@MockitoBean JavaMailSender`)
   for e-mail over SMTP — and properties go into the base class; the one deliberate exception is the
@@ -130,9 +148,11 @@ final class TestImages {   // the one place in test code; same references (tag@d
 **`scheduler-service`** has `AbstractSchedulerIT`: `@SpringBootTest`, **no** `@AutoConfigureMockMvc`
 (it has no API). It holds one static `PostgreSQLContainer` (`POSTGRES_IMAGE`, the tag@digest of `docker-compose.yml`) started in a
 static initializer that also creates the owner and runtime logins and the service's schema; a
-`@DynamicPropertySource` points `spring.datasource.*` at the owner login, enables Flyway and sets every
-job cron to `-`, so no job runs unless a test enables the sample job. Grant tests connect as the
-runtime logins with plain JDBC. One IT proves that the sample job runs once across two lock holders
+`@DynamicPropertySource` points `spring.datasource.*` at the runtime login and `spring.flyway.user` at the
+owner login (as `backend-service`), enables Flyway and sets every job cron to `-`, so no job runs unless a
+test enables the sample job. `SchedulerRuntimeLoginIT` guards the login (`current_user` is the runtime
+login, not a superuser) and is the grant test of the ShedLock table: `SELECT`, `INSERT`, `UPDATE` granted,
+`DELETE` fails with SQLSTATE `42501`. One IT proves that the sample job runs once across two lock holders
 (ShedLock table in PostgreSQL, `be-scheduling-shedlock`).
 
 ## Requirement tags
@@ -187,13 +207,50 @@ method, persistence types never in the API, no lossy number conversions.
 
 For every protected operation (technique in `be-spring-testing-security`):
 - anonymous → `401`; invalid or expired token → `401`;
-- authenticated without the required authority → `403`;
+- authenticated without the required authority → `403`; for an operation on a record, without
+  the record being loaded: a non-existent ID gets the same `403` (order of checks, ADR-STACK-00010
+  point 13, `be-api-contract-first`);
 - allowed caller → success, with the content asserted;
 - data of another owner never appears in a response, checked with the real query;
+- allowed caller whose read scope excludes an existing record → `404` (never `403`) and no record
+  data, in a read and as a command target; a list neither returns nor counts it (ADR-STACK-00010 point 13);
+- a reference to a record outside the read scope inside `data` or `expected` → the same answer as a
+  reference to a non-existent record;
+- caller who sees the record but may not perform the action on it → `403`;
 - denied writes leave the database unchanged and trigger no external effect.
+
+The read scope itself is the application's rule (its ADRs and normative design docs, or an `app-*`
+supplement); these rows test it.
 
 Exercise the real `SecurityFilterChain` and method security; do not disable filters or add a
 permissive test configuration to get green tests.
+
+## Command tests (ADR-STACK-00010)
+
+Each command has these tests, each its own `*IT` (technique: `be-spring-testing-persistence`,
+"Transactions in tests" — the test stays non-transactional; `be-transactional-patterns`,
+"Verification"). "Unchanged" is asserted by reading the rows in a new transaction, never through
+the test's own connection; "no external call" by the outbound client's mock having no interaction,
+where the module has an outbound client (shared mocks live in the base class, see above).
+
+- **Several targets, one fails (points 1, 2 and 4), for a command with a target list:** the whole
+  command is rolled back — no target changes, no queue item is written, no external call is made;
+  the answer is the failing target's `Problem` per `be-problem-details-rfc9457` (`422`/`409` name it
+  in `errors[].target`; a target outside the read scope answers `404` and a forbidden action `403`,
+  neither naming it, point 13).
+- **Side effect after commit (point 4):** a successful command writes its queue items in the same
+  transaction as its data and calls no external system before the commit; a command rolled back
+  after writing them leaves no queue item.
+- **Queue item processed again (point 4):** per `be-api-contract-first`, "Side effects via outbox".
+- **Preview (point 7):** the command with `meta.dryRun = true` answers `applied = false`, leaves the
+  rows unchanged, and returns the same `422` / `409` as the real call for the same input
+  (`be-api-contract-first`, "Preview").
+
+## Audit and history tests (ADR-STACK-00012)
+
+- **Long-running job (point 2):** per `be-api-contract-first`, "Long-running jobs".
+- **Audited operation (point 2):** per `be-spring-data-jdbc-aggregates`, "Testing".
+- **Record with history (point 4):** per `be-spring-data-jdbc-aggregates`, "Testing".
 
 ## Test data
 
@@ -256,10 +313,11 @@ into the parent POM (`be-maven-reactor`).
 - Agent puts requirement IDs into production code — only `@Tag` on tests
 - Agent leaves an operation without a contract test — every operation, every declared error — outside a contract-only step (Contract tests)
 - Agent tests numbers only with small values — include the boundary values
+- Agent tests a command only on success, or its rollback through the test's own transaction — the command tests, rows read in a new transaction (Command tests)
 - Agent uses `org.testcontainers:postgresql` (Testcontainers 1) — Boot 4 manages `testcontainers-postgresql`
 
-Not yet verified by a build in this repository (init script with `@ServiceConnection`, image with
-digest in `PostgreSQLContainer`).
+Verified by `./mvnw -B verify` in this repository: init script, URL from `DynamicPropertyRegistrar`
+with the runtime login (`RuntimeLoginIT`), image with digest in `PostgreSQLContainer`.
 
 ## Provenance
 
@@ -268,4 +326,4 @@ Source: [rrezartprebreza/spring-boot-skills](https://github.com/rrezartprebreza/
 `skills/spring-boot-4/testing-pyramid` (security regression matrix, naming, Testcontainers 2 dependencies), MIT License,
 © Rrezart Prebreza (see `LICENSE.txt`). Techniques are delegated to the spring-testing-* skills from
 [Kehrlann/spring-boot-testing-skills](https://github.com/Kehrlann/spring-boot-testing-skills) (Apache-2.0).
-Changes in this version: `*Test`/`*IT` split, shared IT base classes with `@ServiceConnection`. Project-specific conventions: section "Project-specific conventions".
+Changes in this version: `*Test`/`*IT` split, shared IT base classes connected as the runtime login. Project-specific conventions: section "Project-specific conventions".
