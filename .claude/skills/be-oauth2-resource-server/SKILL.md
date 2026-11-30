@@ -224,7 +224,7 @@ See `templates/LibSecurityConfiguration.java`:
   `lib-web` (`be-problem-details-rfc9457`): a person refused access gets `403` `/problems/no-access`
   with `reason` on **any** call — the mechanism's states unpaired → `UNPAIRED` and without role →
   `NO_ROLE` (recommended names), plus the application's entry-ban reasons (*example:* suspended →
-  `SUSPENDED`); everyone else `403` `/problems/access-denied`.
+  `SUSPENDED`); everyone else `403` `/problems/operation-not-permitted`.
 
 ## Status endpoint (contract-driven, example: `/api/users/me`)
 

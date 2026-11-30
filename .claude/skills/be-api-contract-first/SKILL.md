@@ -220,10 +220,16 @@ always applies.
     progress, timestamps, terminal `ApiTypeCommandResult` or `ApiTypeProblem`, result ref, and
     `expiresAt`. Contract doc fixes single-transaction vs per-item failure isolation; result files
     download via `GET …/file` (`Authorization: Bearer`).
+  - Audit (ADR-STACK-00012 point 2): the command that starts a job writes the audit record of its
+    creation in the command's transaction; the job's end writes a second record with its outcome —
+    done, or failed with the error code.
+  - **Test:** both records, for a successful and for a failed run (the failed record carries the
+    error code). Who is the actor and which jobs are audited beyond the minimum: the application's
+    supplement, which extends this test.
 
 - **Order of checks (`ADR-STACK-00010` pt 13):**
-  1. Operation permission independent of records → `403` (`/problems/operation-not-permitted` or
-     `/problems/access-denied`) **without loading database rows**;
+  1. Operation permission independent of records → `403` (`/problems/operation-not-permitted`)
+     **without loading database rows**;
   2. Read scope of targets and refs in `expected`/`data` (subject to shared ref rules in
      `docs/design/`) → `404` (`/problems/not-found`) for anything missing or outside read scope;
   3. `expected` versions (all checked up front) → `409` (`/problems/stale-version`);
@@ -236,6 +242,8 @@ always applies.
     events into an outbox table in the **same transaction**, and process after commit with
     at-least-once delivery and a stable item ID for recipient deduplication (storing status, attempts,
     last error code without payload values; log `ERROR` once at boundary when retries exhaust).
+  - **Test (ADR-STACK-00010, "Testy backendu"):** an item whose processing failed after pickup and
+    is processed again goes out with the same item ID.
 
 - **Request identity `meta.requestId` (`ADR-STACK-00011` pts 1, 4, 6, 8):**
   - Every command (`ApiTypeCommandMeta`) and read (`ApiTypeRequestMeta`) body carries optional
@@ -254,7 +262,7 @@ always applies.
     separate `ValidationProblem` type). `401` declares an empty body (omit `@Content`).
   - `422` field/input errors; `400` unreadable body (or invalid path/query type on technical/transfer
     endpoints); `403` split between `/problems/no-access` (`reason`: `UNPAIRED`, `NO_ROLE`, …) and
-    action/operation `/problems/operation-not-permitted` or `/problems/access-denied`; `404` missing or
+    action/operation `/problems/operation-not-permitted`; `404` missing or
     outside read scope; `409` distinct `stale-version` (versions travel in body, never `ETag`/`If-Match`,
     no retry) vs business `rule-violation`. No submitted values, SQL, or exception class names in error
     messages. No `423`, no `429`. Mechanics: `be-problem-details-rfc9457`.

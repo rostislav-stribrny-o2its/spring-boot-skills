@@ -3,7 +3,7 @@ name: be-problem-details-rfc9457
 description: >
   Java/Spring backend: use when mapping exceptions to HTTP error responses — the one global
   problem handler in lib-web, application/problem+json with type /problems/<code>, 422 field
-  errors vs 400 unreadable input, 403 no-access vs access-denied, 409 business rule vs stale
+  errors vs 400 unreadable input, 403 no-access vs operation-not-permitted, 409 business rule vs stale
   version, safe error texts and testing error responses.
 ---
 
@@ -19,18 +19,17 @@ imports (`be-maven-reactor`), backed by the domain `Violation` shape and `Reques
 
 The table below shows the **stack defaults** in `ProblemVocabulary`. An application replaces type slugs,
 member names, `409` structure (`perRuleType`), constraint codes, and integrity mappings in one place
-from its design document (`docs/design/backend/api-rules.md`). Existing code in `backend/lib-web`
-will be aligned with these templates in a separate backend batch.
+from its design document (`docs/design/backend/api-rules.md`).
 
 | Situation | Status | `type` (stack default) | Body |
 |---|---|---|---|
 | missing, invalid or expired token | `401` | — | **empty**; reason in `WWW-Authenticate` and `X-Correlation-Id` (`be-oauth2-resource-server`) |
-| unreadable body / wrong parameter type | `400` | `/problems/bad-request` | generic text, empty `errors[]` |
-| invalid input (bean validation, field rules) | `422` | `/problems/validation` | `errors[]`: list of `Violation` `{code, field, target, params, message?}` |
+| unreadable body / wrong parameter type | `400` | `/problems/invalid-input` | generic text, empty `errors[]` |
+| invalid input (bean validation, field rules) | `422` | `/problems/validation-failed` | `errors[]`: list of `Violation` `{code, field, target, params, message?}` |
 | person has no access to the application — on status endpoint **and** any other call | `403` | `/problems/no-access` | `reason` (`UNPAIRED` · `NO_ROLE` · application entry-ban reason, *example:* `SUSPENDED`); audited |
-| missing permission for operation or visible record | `403` | `/problems/access-denied` | generic text; audited via `AccessDeniedAuditHook` |
+| missing permission for operation or visible record | `403` | `/problems/operation-not-permitted` | generic text; audited via `AccessDeniedAuditHook` |
 | not found, or record outside read scope (ADR-STACK-00010, point 13) | `404` | `/problems/not-found` | fixed noun, no ID |
-| business rule violated | `409` | `/problems/<rule-code>` (`perRuleType=true`) or `/problems/rule-violation` | `errors[]` of `Violation` (`code`, optional `field`/`target`, `params`, debug-only `message`) |
+| business rule violated | `409` | `/problems/rule-violation`, or `/problems/<rule-code>` with `perRuleType=true` | `errors[]` of `Violation` (`code`, optional `field`/`target`, `params`, debug-only `message`) |
 | stale record version (optimistic lock) | `409` | `/problems/stale-version` | `errors[]` naming every stale record in `target` (service `expected` check); empty fallback on `OptimisticLockingFailureException`; no retry (ADR-STACK-00005 point 14) |
 | database constraint violation | `409` | mapped rule type or `/problems/integrity-violation` | mapped `Violation` in `errors[]` via `IntegrityViolationMapper`, or generic fallback with empty `errors[]` |
 | unexpected | `500` | `/problems/internal-error` | generic text; full exception logged once at `ERROR` |
@@ -134,7 +133,7 @@ Through the generated controller, filters, and real `GlobalProblemHandler` (`*IT
   unmapped constraint returning generic integrity `409`; neither leaks driver details nor logs `WARN`.
 - `400` for malformed JSON and wrong parameter type with generic detail and no submitted values.
 - Every error body carrying `requestId` and `traceId` equal to `X-Correlation-Id` and the access log line,
-  including `403` (`/problems/no-access` with `reason` and `/problems/access-denied`) from the security
+  including `403` (`/problems/no-access` with `reason` and `/problems/operation-not-permitted`) from the security
   filter chain; `AccessLogAttributes` populated with type and violation codes only.
 - Missing or invalid `meta.requestId` (and unreadable JSON `400`) replaced by the backend-generated UUID.
 - Log capture proving no `WARN` or `ERROR` line is written for any `4xx` response (including `409` integrity).

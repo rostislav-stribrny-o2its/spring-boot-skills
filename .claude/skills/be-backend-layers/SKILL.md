@@ -133,6 +133,7 @@ public class OrderService {
     private final Clock clock;
 
     @Transactional
+    @AuditDeclaration // or @AuditExempt("<reason>"): be-archunit-rules, "Audit declaration"
     public Order create(CreateOrderCommand command) {
         customers.requireActive(command.customerId());
         return orders.save(Order.create(command, clock));

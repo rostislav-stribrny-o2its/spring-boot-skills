@@ -37,14 +37,14 @@ public record ProblemVocabulary(
 
     public ProblemVocabulary {
         typePrefix = nonBlankOr(typePrefix, "/problems/");
-        badRequestType = nonBlankOr(badRequestType, "bad-request");
-        validationType = nonBlankOr(validationType, "validation");
+        badRequestType = nonBlankOr(badRequestType, "invalid-input");
+        validationType = nonBlankOr(validationType, "validation-failed");
         staleVersionType = nonBlankOr(staleVersionType, "stale-version");
         ruleViolationType = nonBlankOr(ruleViolationType, "rule-violation");
-        perRuleType = perRuleType != null ? perRuleType : Boolean.TRUE;
+        perRuleType = perRuleType != null ? perRuleType : Boolean.FALSE;
         integrityViolationType = nonBlankOr(integrityViolationType, "integrity-violation");
         noAccessType = nonBlankOr(noAccessType, "no-access");
-        accessDeniedType = nonBlankOr(accessDeniedType, "access-denied");
+        accessDeniedType = nonBlankOr(accessDeniedType, "operation-not-permitted");
         notFoundType = nonBlankOr(notFoundType, "not-found");
         internalErrorType = nonBlankOr(internalErrorType, "internal-error");
         traceIdMember = nonBlankOr(traceIdMember, "traceId");
@@ -54,20 +54,7 @@ public record ProblemVocabulary(
 
     public static ProblemVocabulary defaults() {
         return new ProblemVocabulary(
-                "/problems/",
-                "bad-request",
-                "validation",
-                "stale-version",
-                "rule-violation",
-                Boolean.TRUE,
-                "integrity-violation",
-                "no-access",
-                "access-denied",
-                "not-found",
-                "internal-error",
-                "traceId",
-                "requestId",
-                Boolean.FALSE);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public boolean usePerRuleType() {
