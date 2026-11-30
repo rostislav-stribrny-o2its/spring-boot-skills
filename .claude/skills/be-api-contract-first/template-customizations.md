@@ -72,6 +72,8 @@ feature change.
 - **`typeMappings: { "UUID": "String" }`**: `meta.requestId` is optional and an invalid value is
   replaced by a server-generated one, never answered `400`; a `java.util.UUID` field would fail in
   Jackson before the delegate runs (ADR-STACK-00011, point 1).
+- **Type mappings the application decides** (a month format, for example): only as its contract
+  description in `docs/design/` states them, added beside `UUID` in `typeMappings`.
 - **`schemaMappings: { "ApiTypeNoData": "app.backend.command.api.NoDataDto" }`**: an object without
   properties would be generated as `Object`, which `ArchitectureTest` `generatedDtosHaveTypedFields`
   forbids; the hand-written `NoDataDto` stands for "no common command data" (`data` of commands such

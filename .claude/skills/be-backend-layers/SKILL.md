@@ -111,7 +111,9 @@ public class OrdersApiDelegateImpl implements OrdersApiGenDelegate {   // genera
 - Implements the generated `…ApiGenDelegate` (delegate pattern; generator options are owned by
   `be-api-contract-first`). The generated `…ApiGenController` carries the mapping annotations and
   bean validation and calls the delegate; never write a `@RestController` of your own.
-- Every operation is overridden; one that is not answers `501` (a web test per operation catches it).
+- Every operation is overridden; one that is not answers `501` (a web test per operation catches
+  it) — except in a contract-only step until its implementation (`be-testing-conventions`, Contract
+  tests).
 - `@PreAuthorize` with a role constant on every public method (`be-oauth2-resource-server`).
 - Maps, makes **one** service call, maps back. No business decision, no `@Transactional`, no
   repository, no `try/catch` for flow control — exceptions go to the one global handler
