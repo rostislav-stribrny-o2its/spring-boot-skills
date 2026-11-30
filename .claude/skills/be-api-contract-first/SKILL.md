@@ -41,7 +41,7 @@ backend-service: generated ...ApiGen,               frontend: generated TypeScri
 | `docs/design/backend/<area>/` contract description | you, in the same PR as a behaviour change |
 | `specs/**` | the build only - commit what it produced, never edit |
 | `backend-service/target/generated-sources/**` | the generator only - never edit, never commit |
-| `backend/openapi-generator.json`, `backend/openapi-templates-customization/**`, `backend/openapi-templates-original/**` | controlled template change only ([template-customizations.md](template-customizations.md)), never as part of a feature change |
+| `backend/openapi-generator.json`, `backend/openapi-templates-customization/**`, `backend/openapi-templates-original/**` | controlled change only ([template-customizations.md](template-customizations.md); a type mapping as `docs/design/` decides it), never slipped into a feature change; the `be` side edits it and logs a PC row (PC-001), no request |
 
 An API change follows the "API change" steps (ADR-STACK-00003, point 8): description -> model ->
 regenerated spec -> backend (and later frontend) compile again. Agreement between code and
@@ -103,10 +103,12 @@ request text until the folder is created.
 | measured value without exactness claim | `Double` | `number`, `double` | `Double` |
 | date | `LocalDate` | `string`, `date` (`YYYY-MM-DD`) | `LocalDate` |
 | instant | `Instant` | `string`, `date-time` (UTC, `Z`) | `OffsetDateTime` (`Instant` <-> `OffsetDateTime` in `CommonMappings`, `be-mapstruct-dto-layers`) |
+| month (`YYYY-MM`) | as `docs/design/` decides (e.g. `YearMonth`) | `string` with the format `docs/design/` decides | the type `backend/openapi-generator.json` maps it to |
 
-- **Numbers are never strings**, IDs are numbers. No `typeMappings` or custom number mappings in the
-  generator. `float` nowhere. The month `YYYY-MM` encoding is open (decided by the architecture
-  owner in `docs/design/`) - ask, do not guess.
+- **Numbers are never strings**, IDs are numbers: no `typeMappings` or custom mappings for numbers.
+  `float` nowhere. Other `typeMappings` only as [template-customizations.md](template-customizations.md)
+  lists them or the application's contract description in `docs/design/` decides them; the month
+  `YYYY-MM` encoding is decided there - read it, ask only when it is missing.
 - Required fields are `required`; a field the model allows empty is `nullable: true` and carries
   `null`. An omitted field never stands for `null`. How to write each case in the record
   (`@NotNull`, `@Schema(requiredMode = REQUIRED, nullable = true)`, `@Nullable`), length limits
@@ -429,7 +431,9 @@ public class UsersApiDelegateImpl implements UsersApiGenDelegate {
 - Every public delegate method carries `@PreAuthorize` with a role constant
   (`be-oauth2-resource-server`); ArchUnit checks it (`be-archunit-rules`).
 - Every operation the delegate does not override answers `501 Not Implemented`; if the delegate
-  bean is not picked up, **every** operation answers 501. A web test per operation catches both.
+  bean is not picked up, **every** operation answers 501. A web test per operation catches both —
+  except in a contract-only step until its implementation (`be-testing-conventions`, Contract
+  tests).
 - The delegate lives in the module's api package (`app.backend.<module>.api`), so the
   application's component scan finds it. Never write a `@RestController` of your own.
 
@@ -459,7 +463,7 @@ with Lombok constructors on generated DTOs) and the upgrade procedure:
 - Agent writes a hand-made `@RestController` for an API operation - operations come only from the spec
 - Agent leaves a delegate method without `@PreAuthorize` - every operation needs a concrete role
 - Agent types an ID as `String`/`UUID`/`Integer`, or a number as `string` - `Long` with the 2^53-1 maximum; `BigDecimal` for exact values
-- Agent adds `typeMappings`, `x-java-type` or `x-des-id` - standard types, approved extensions only
+- Agent adds a `typeMappings` entry neither template-customizations.md nor `docs/design/` names, `x-java-type` or `x-des-id` - standard types, approved extensions only
 - Agent sets `skipValidateSpec=true`, `skipDefaultInterface=true` or full supporting files - locked config
 - Agent puts `@Transactional`, repositories or rules in the delegate - map and call one service method
 - Agent adds `/v1/` to paths or uses OpenAPI 3.1 features - no path version, spec is 3.0.3

@@ -158,6 +158,17 @@ Test class per production class or per API tag, with the suffix of its kind: `Or
   status and body shape, each declared error (Problem Details `type`, `status`), validation of the
   request, and authorization rows.
 - An operation the delegate does not implement answers `501` and must fail a test, never slip through.
+- Exception — a contract-only step (`BATCH-004`; a batch with `kind: contract-only`, or the first
+  PR of a batch whose implementation PR follows): recognisable from its diff, which holds only the
+  API model, the exported spec and their tests and adds operations answering `501`. Its new
+  operations answer `501` until the implementation PR or batches (one or several, each implementing
+  part of the operations); the per-operation web tests, the `501` check and the module coverage of
+  `BACKEND-007` come with the implementation that implements the operation, so that after the last
+  of them every operation the step added has a per-operation test. The step itself proves the model
+  and the spec (`ModelRulesTest`, `SpecDocumentTest`, Spectral, the compatibility check) and may
+  test what never reaches the delegate (`401` without a token, `422` on an invalid body); those
+  tests stay after the implementation. A test that asserts `501` as the correct answer is never
+  written.
 - Serialization of numbers: IDs are JSON numbers; `BigDecimal` keeps its scale.
 
 ## Number boundary tests
@@ -243,7 +254,7 @@ into the parent POM (`be-maven-reactor`).
 - Agent signs its own JWTs in tests of a resource server — fakes built by the real converter, one Keycloak IT for real tokens
 - Agent asserts only the status — also the body, the persisted state and the absence of side effects
 - Agent puts requirement IDs into production code — only `@Tag` on tests
-- Agent leaves an operation without a contract test — every operation, every declared error
+- Agent leaves an operation without a contract test — every operation, every declared error — outside a contract-only step (Contract tests)
 - Agent tests numbers only with small values — include the boundary values
 - Agent uses `org.testcontainers:postgresql` (Testcontainers 1) — Boot 4 manages `testcontainers-postgresql`
 
