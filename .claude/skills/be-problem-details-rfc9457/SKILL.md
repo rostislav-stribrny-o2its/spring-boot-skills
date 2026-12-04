@@ -100,7 +100,10 @@ app:
 - **Services and exceptions:** Services throw `ProblemException` subclasses carrying `ProblemKind` and
   `List<Violation>`, never HTTP statuses (`BACKEND-008`). For `expected` version mismatches, services
   throw `StaleVersionException` naming every stale record in `errors[].target` (ADR-STACK-00004 point 10);
-  Spring's `OptimisticLockingFailureException` remains the targetless fallback. A deadlock is retried
+  Spring's `OptimisticLockingFailureException` remains the targetless fallback. A step-0b structure check throws
+  `ValidationFailedException` (`422`, violations kept with their own `code` and `params`), and so does a
+  service for a limit held in data that the model cannot express (ADR-STACK-00004 point 9); any other range
+  stays bean validation (DB-009). A deadlock is retried
   once around the transaction (`be-transactional-patterns`); if the retry fails too, it ends as `500`.
 - **Integrity violations:** `DataIntegrityViolationException` logs only the constraint name at `DEBUG`
   (never driver message — it can carry row values — and never `WARN`/`ERROR`), then checks

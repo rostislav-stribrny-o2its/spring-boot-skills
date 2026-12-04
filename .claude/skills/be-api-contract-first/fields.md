@@ -49,7 +49,7 @@ public record ApiTypeCustomerNoteCreateRequest(
 public record ApiTypeCustomerResponse(
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED, maximum = "9007199254740991") Long id,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED, nullable = true) @Nullable String note,
-        long version) {}
+        @Max(9007199254740991L) @Schema(requiredMode = Schema.RequiredMode.REQUIRED, maximum = "9007199254740991") long version) {}
 ```
 
 ## Compatibility guard (`oasdiff` + removed schema check)

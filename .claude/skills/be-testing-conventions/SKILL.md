@@ -159,6 +159,8 @@ login, not a superuser) and is the grant test of the ShedLock table: `SELECT`, `
 
 An acceptance or integration test that verifies a documented requirement carries its ID as a JUnit 5
 tag; coverage requirement → test is built from the tags. Production code carries no requirement IDs.
+In a batch, a `## Criteria` row's `test` proof names the test as `Class#method`; which criteria get a
+lasting test and which only the one-off `progress.py verify`: `BATCH-013`.
 
 ```java
 @Test
@@ -259,6 +261,10 @@ where the module has an outbound client (shared mocks live in the base class, se
   before parents. Reference data of lookup tables comes from the migrations.
 - The fictitious data of LOCAL and DEV stacks (`db-flyway-migrations`) is not test data: ITs do not
   load it and do not rely on it.
+- A test of rows the migrations seed asserts only columns no operation writes (codes, `created_by`,
+  `created_at`), never `updated_by`, `updated_at` or `version`: every IT shares one database, Failsafe's
+  class order differs between hosts, and a command IT's `@AfterEach` restores values, not stamps.
+  A CI order is replayed with `-Dfailsafe.runOrder=alphabetical -Dit.test='<A>IT,<B>IT'`.
 - End-to-end tests against a running backend delete everything they created.
 
 ## Project-specific conventions

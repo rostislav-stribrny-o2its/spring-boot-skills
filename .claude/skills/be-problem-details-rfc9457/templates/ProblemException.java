@@ -1,5 +1,5 @@
 // Template (lib-web, package app.lib.web.error): exceptions services throw for an error the API
-// declares. Five files; split them when copying.
+// declares. Six files; split them when copying.
 // A service knows no HTTP: the exceptions name a kind and carry domain Violation entries, only the
 // global handler maps them to an HTTP status and Problem type (BACKEND-008).
 
@@ -11,7 +11,8 @@ public enum ProblemKind {
     NOT_FOUND,
     RULE_VIOLATION,
     STALE_VERSION,
-    NO_ACCESS
+    NO_ACCESS,
+    VALIDATION_FAILED
 }
 
 // ---- ProblemException.java ----
@@ -139,5 +140,33 @@ public class StaleVersionException extends ProblemException {
                 .map(ref -> Violation.forTarget("STALE_VERSION", ref, Map.of(), null))
                 .toList();
         return new StaleVersionException(items);
+    }
+}
+
+// ---- ValidationFailedException.java ----
+package app.lib.web.error;
+
+import app.lib.core.error.Violation;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 422 validation-failed, každé porušení se vykreslí v errors[] beze změny (code, field, params). Vyhazuje ji
+ * kontrola struktury příkazu (krok 0b) a služba u meze uložené v datech, kterou model API vyjádřit nemůže
+ * (např. klíč parametru v ref_parameter_keys; ADR-STACK-00004 bod 9). Nikdy nenahrazuje omezení, které model
+ * vyjádřit umí (DB-009).
+ */
+public class ValidationFailedException extends ProblemException {
+
+    public ValidationFailedException(List<Violation> violations) {
+        super(ProblemKind.VALIDATION_FAILED, null, "The request has invalid fields", requireNonEmpty(violations));
+    }
+
+    private static List<Violation> requireNonEmpty(List<Violation> violations) {
+        Objects.requireNonNull(violations, "violations");
+        if (violations.isEmpty()) {
+            throw new IllegalArgumentException("violations must not be empty");
+        }
+        return violations;
     }
 }

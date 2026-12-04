@@ -38,7 +38,7 @@ overrides this skill on the same point.
 - **One converter** turns a verified token into authorities; **one class** (`Roles`) names them.
 - Everything that differs per environment comes from environment variables; secrets never enter the
   repository. Read the project's values in the repository, never invent them: the variable prefix in
-  `backend/.env.example` (example: `APP_OIDC_*`), clients, roles and claims in
+  `backend/.env.example` (example: `APP_OIDC_*`; a new key also in `deploy/env/<service>.env.example`, RULE-030), clients, roles and claims in
   `keycloak/config/**/realm.yaml`, the `app.security.*` keys in `application*.yaml`.
   - Fixed per project, written in `application.yaml`: `principal-claim` is a configuration value
     the application decides in its own ADR (example: `personal_number`; a claim name, equal in
