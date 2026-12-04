@@ -88,7 +88,7 @@ public interface UsersEndpoint {
 // public record ApiTypeEntityRef(
 //         @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) ApiTypeRecordKind kind, // @Schema(enumAsRef = true) extensible enum
 //         @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED, maximum = "9007199254740991") Long id,
-//         @Schema(nullable = true) @Nullable Long version) {}
+//         @Max(9007199254740991L) @Schema(nullable = true, maximum = "9007199254740991") @Nullable Long version) {}
 // public record ApiTypeRecordTarget(
 //         @NotNull @Valid ApiTypeEntityRef ref) {}
 // public record ApiTypeViolation(

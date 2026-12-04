@@ -145,7 +145,7 @@ public class BackendServiceApplication {
   registered from the entry configuration with `@EnableConfigurationProperties`; applications
   `app.<area>.*`, found by `@ConfigurationPropertiesScan` on the main class. Environment variables
   are the upper-case form (`APP_…`); the security and database variables keep the names listed in
-  `backend/.env.example` (example: `<PREFIX>_OIDC_*`, `DB_*`).
+  `backend/.env.example` (example: `<PREFIX>_OIDC_*`, `DB_*`) and a new service's `deploy/env/<service>.env.example` (RULE-030).
 - A bean that an application may replace is declared with `@ConditionalOnMissingBean`; prefer this
   over profiles.
 - **No library auto-configuration** (`META-INF/spring/…AutoConfiguration.imports`): the libraries

@@ -161,7 +161,8 @@ R__order_summary_view.sql
   (the checksum changes and every environment fails validation).
   Nor deleted, also when the change that added it is reverted: an undo is a new `V` file. The
   guard `backend/scripts/migration-guard.sh` (CI) fails a branch that deletes or edits a `V` file of
-  `main` (RULE-014), and a new one that leaks a session timeout (DB-012).
+  `main` (RULE-014), and a new one that leaks a session timeout or has DDL on a table, index or
+  sequence it did not create without `lock_timeout` (DB-012).
 - `R__` only for objects dropped and re-created as a whole: views, functions and procedures (`CREATE OR
   REPLACE`; a changed signature or return type drops the old signature first). Tables, columns,
   constraints and reference data always go into `V` migrations. Flyway reruns an `R__` whenever its
@@ -174,7 +175,15 @@ R__order_summary_view.sql
 - **Index pattern.** An index on a NEW table goes in that table's create file. An index on an EXISTING
   table: `DROP INDEX CONCURRENTLY IF EXISTS <new index>` first, then a plain `CREATE INDEX CONCURRENTLY` (never `IF NOT EXISTS`: a failed concurrent build leaves an INVALID index of that name, which the rerun would keep), then `DROP INDEX CONCURRENTLY` of the index it replaces, all in its own `V` file, plus a sibling
   `<same file name>.sql.conf` containing `executeInTransaction=false`. Flyway's PostgreSQL transactional lock is already off (`backend/scripts/db.sh`,
-  `dockerfiles/Dockerfile.db-migrate`, both `application.yaml`); nothing more to configure.
+  `dockerfiles/Dockerfile.db-migrate`, both `application.yaml`); nothing more to configure. The file is
+  bounded by a timeout per DB-012 — non-transactional, so `SET` first and `RESET` last:
+
+  ```sql
+  SET lock_timeout = '5s';
+  DROP INDEX CONCURRENTLY IF EXISTS idx_<table>_<columns>;
+  CREATE INDEX CONCURRENTLY idx_<table>_<columns> ON <table> (<columns>);
+  RESET lock_timeout;
+  ```
 
 ## Release lines (support line and `main`)
 

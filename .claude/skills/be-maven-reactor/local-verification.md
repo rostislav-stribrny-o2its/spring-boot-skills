@@ -8,7 +8,7 @@ Part of `be-maven-reactor`. Never re-run the whole reactor from scratch on every
 | **1. Inner loop — single `*Test` / slice / ArchUnit** | `./mvnw -B test -pl :<module> -am -Dtest=<ClassTest>` | Runs only the touched unit/slice test in seconds. |
 | **1. Inner loop — single `*IT`** | `./mvnw -B verify -pl :<service> -am -Dtest=none -Dit.test=<ClassIT>` | Skips Surefire and runs only the target Failsafe `*IT`. |
 | **1. Inner loop — fast compile / Lombok / MapStruct** | `./mvnw -B -DskipTests -Dspotless.check.skip=true test-compile` | Compiles all main, generated and test sources in parallel (`-T1C` from `backend/.mvn/maven.config`). |
-| **1. Inner loop — resume failed reactor** | `./mvnw -B verify -rf :<failed-module>` | Resumes from the failed module without repeating upstream modules. |
+| **1. Inner loop — rerun the failed module** | `./mvnw -B verify -pl :<failed-module> -am` | Rebuilds the module and the reactor modules it needs; never `-rf :<module>` (RULE-008). |
 | **2. Per-item check — shared library (`lib-*`)** | `./mvnw -B test -pl :<lib-module> -amd` | Unit-tests the library and every module depending on it (`-amd`). |
 | **2. Per-item check — API contract (`api-model` / `api-spec`)** | `./mvnw -B verify -pl :api-model,:api-spec,:backend-service -am`, then `backend/scripts/api-guards.sh` from the repository root | Exports `specs/` on dynamic ports, checks the generated delegates compile and pass; the guards check freshness, Spectral and `oasdiff` (`be-api-contract-first`, guards.md). |
 | **2. Per-item check — `layers.xml` / packaging** | the checks of the skill `be-spring-boot-layers` | Verifies the layered JAR packaging. |
