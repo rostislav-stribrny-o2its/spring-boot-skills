@@ -1,18 +1,28 @@
 <!-- Fragment for backend/backend-service/pom.xml <build><plugins>: generate Java from the committed spec.
-     Version, configurationFile (openapi-generator.json), templateDirectory and skipValidateSpec=false
-     come from the parent's pluginManagement. One execution per spec file (area).
+     The version comes from the parent's pluginManagement; the locked settings live here, as in
+     backend/backend-service/pom.xml. One execution per spec file (area).
      Generated code lands in target/ and is never committed (ADR-STACK-00003, point 5).
      Area "main" is an example: one execution per area listed in docs/design/backend/.
-     Not yet verified by a build in this repository. -->
+     Paths from ${project.basedir}, not ${maven.multiModuleProjectDirectory}: VS Code's embedded Maven
+     (m2e) leaves that property unset. -->
 <plugin>
     <groupId>org.openapitools</groupId>
     <artifactId>openapi-generator-maven-plugin</artifactId>
+    <configuration>
+        <generatorName>spring</generatorName>
+        <configurationFile>${project.basedir}/../openapi-generator.json</configurationFile>
+        <templateDirectory>${project.basedir}/../openapi-templates-customization/JavaSpring</templateDirectory>
+        <skipValidateSpec>false</skipValidateSpec>
+        <!-- The stored hash covers the spec only, not templates, configuration or plugin version:
+             after changing those, run clean once (the final gate and CI start from an empty target/). -->
+        <skipIfSpecIsUnchanged>true</skipIfSpecIsUnchanged>
+    </configuration>
     <executions>
         <execution>
             <id>generate-main</id>
             <goals><goal>generate</goal></goals>
             <configuration>
-                <inputSpec>${repo.root}/specs/${spec.app}/openapi/public/main/backend-service-public.json</inputSpec>
+                <inputSpec>${project.basedir}/../../specs/${spec.app}/openapi/public/main/backend-service-public.json</inputSpec>
                 <apiPackage>app.backend.api.generated.main</apiPackage>
                 <modelPackage>app.backend.api.generated.main.model</modelPackage>
                 <!-- Only ApiUtil: the full supporting files would add a second @SpringBootApplication. -->

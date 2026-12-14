@@ -127,12 +127,8 @@
                     <groupId>org.openapitools</groupId>
                     <artifactId>openapi-generator-maven-plugin</artifactId>
                     <version>${openapi-generator.version}</version>
-                    <configuration>
-                        <!-- The one locked generator configuration (see be-api-contract-first). -->
-                        <configurationFile>${maven.multiModuleProjectDirectory}/openapi-generator.json</configurationFile>
-                        <templateDirectory>${maven.multiModuleProjectDirectory}/openapi-templates-customization/JavaSpring</templateDirectory>
-                        <skipValidateSpec>false</skipValidateSpec>
-                    </configuration>
+                    <!-- Settings and executions live in backend-service (be-api-contract-first,
+                         templates/backend-service-openapi-fragment.xml). -->
                 </plugin>
                 <plugin>
                     <groupId>org.springdoc</groupId>

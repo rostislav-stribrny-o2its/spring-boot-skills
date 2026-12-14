@@ -185,6 +185,10 @@ R__order_summary_view.sql
   RESET lock_timeout;
   ```
 
+  The one exception: a plain `CREATE INDEX` in a transactional file that in the same transaction fills the
+  existing table with the rows the index serves (index and rows appear atomically), on a table that holds
+  few rows; a comment next to the index states both. Small or empty tables alone are no exception.
+
 ## Release lines (support line and `main`)
 
 A support line (`support/<line>`, its `delivery/…` and `hotfix/…` branches) and `main` both add

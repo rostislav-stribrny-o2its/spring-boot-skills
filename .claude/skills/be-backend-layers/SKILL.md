@@ -181,7 +181,7 @@ existing record type):
    field, type, optional/required, limit, who may write it.
 2. **Model** (`api-model`): the response record; for a writable field also the create/update
    request records — `be-api-contract-first` and its `fields.md` (`@Size(max = 500)`,
-   required/nullable). `./mvnw -B verify` re-exports `specs/`; commit it.
+   required/nullable). `./mvnw -B clean verify` re-exports `specs/`; commit it.
 3. **Migration**: `V<next>__add_<table>_<column>.sql` with the same limit
    (`db-flyway-migrations`, `db-design-postgres-tables`); a nullable column without a volatile
    default needs no table rewrite.
