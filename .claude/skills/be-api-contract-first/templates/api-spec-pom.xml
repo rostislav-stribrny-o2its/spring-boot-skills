@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Template: backend/api-spec/pom.xml - the small app that exports the spec at build (ADR-STACK-00003, point 2).
-     validate: reserve two free ephemeral ports; pre-integration-test: start the app;
+     pre-integration-test: reserve two free ephemeral ports, then start the app;
      integration-test: fetch each spec group and write it to specs/; post-integration-test: stop.
      One springdoc execution per spec file. As in the stack's reference implementation. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -36,14 +36,15 @@
     <build>
         <plugins>
             <!-- Dynamic free ports for HTTP and JMX (version from the Spring Boot parent), so parallel
-                 builds on one host and sockets in TIME_WAIT never collide. -->
+                 builds on one host and sockets in TIME_WAIT never collide. The goal frees each port at once, so it
+                 runs first in pre-integration-test, right before the start (declared above spring-boot-maven-plugin). -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>build-helper-maven-plugin</artifactId>
                 <executions>
                     <execution>
                         <id>reserve-api-spec-ports</id>
-                        <phase>validate</phase>
+                        <phase>pre-integration-test</phase>
                         <goals><goal>reserve-network-port</goal></goals>
                         <configuration>
                             <portNames>

@@ -14,7 +14,7 @@ The whole Java backend is **one Maven reactor in `backend/`** with **one parent 
 every version (ADR-STACK-00001, point 2). One command builds and tests everything in dependency order:
 
 ```
-./mvnw -B -ntp verify          # the full gate, as CI runs it (unit + integration tests; needs Docker)
+./mvnw -B -ntp clean verify    # the full gate (AGENT_BEHAVIOUR-048), as CI runs it (unit + integration tests; needs Docker)
 ./mvnw -B test                 # the fast local loop: unit tests and slices, no Docker
 ```
 
@@ -237,13 +237,22 @@ compile, tests, ArchUnit, ITs) → `scheduler-service` → JaCoCo reports; CI th
 `git diff --exit-code -- specs/` and runs the spec guards. That is the dependency order; the build
 runs in parallel (`-T1C` in `backend/.mvn/maven.config`), so `lib-*` build beside `api-spec` and
 `scheduler-service` beside `backend-service`, each module after everything it depends on.
+The generator skips when the spec is unchanged (`skipIfSpecIsUnchanged` in
+`backend/backend-service/pom.xml`; the hash in `target/generated-sources/openapi-main/.openapi-generator/`
+covers the spec only), so an unchanged inner-loop run compiles nothing; after a change of
+`backend/openapi-generator.json`, `backend/openapi-templates-customization/` or the plugin version run
+`clean` once (the final gate and CI start from an empty `target/`).
 
 ### Local incremental verification in three stages
 
 Never re-run the whole reactor on every fix: (1) inner loop on the touched test or module, (2) a
 per-item check of what depends on the change, (3) one final gate after all items —
-`./mvnw -q spotless:apply && ./mvnw -B verify` (+ `backend/scripts/api-guards.sh` after a model
+`./mvnw -q spotless:apply && ./mvnw -B clean verify` (+ `backend/scripts/api-guards.sh` after a model
 change; AGENT_BEHAVIOUR-048; SAST/SCA run in CI, RULE-008). Commands: [local-verification.md](local-verification.md).
+Why `clean`: Maven copies resources into `target/` and never deletes one gone from `src/`, so a
+migration, testdata script or `application*.yaml` of another branch would stay in `target/classes`;
+the final gate starts from an empty `target/`, and after a branch switch with changed resources an
+inner-loop run needs `clean` too.
 
 ## 10. Spring Boot 4 starters
 

@@ -35,7 +35,7 @@ overrides this skill on the same point.
 | `*IT` | Failsafe, `integration-test` + `verify` | everything that extends the shared base class (`@SpringBootTest`) and/or starts a container | Docker |
 
 ```bash
-./mvnw -B verify              # both: *Test, then *IT (what CI runs)
+./mvnw -B clean verify        # both: *Test, then *IT (the final gate, AGENT_BEHAVIOUR-048; CI)
 ./mvnw -B verify -DskipITs    # *Test only (property skipITs, Failsafe)
 ./mvnw -B test                # *Test only
 ```
@@ -143,6 +143,12 @@ final class TestImages {   // the one place in test code; same references (tag@d
   Keycloak IT (`be-spring-testing-security`), documented in that class.
 - Reset data in `@BeforeEach` (child tables before parents), not by restarting the context;
   `@DirtiesContext` is not used.
+- **Time in ITs:** production code reads time only through the injected `Clock` (the `clock` bean of
+  `lib-core`). `TestcontainersConfiguration` adds a `@Primary` `TestClock` that wraps it, so it runs as the
+  application clock (its zone included) until a test calls `testClock.setInstant(instant)` (the field of
+  `AbstractIT`); `AbstractIT` calls `testClock.reset()` after each test. A test needing "today" or "now" at a
+  fixed instant sets it there — never a `@TestConfiguration`/`@MockitoBean` `Clock` of its own (a new context,
+  `be-spring-testing-fast`) and never `ReflectionTestUtils` on a service's `clock` field (guard: `TestClockTest`).
 - No `withReuse(true)` in CI; containers are cleaned up by Testcontainers at JVM exit.
 
 **`scheduler-service`** has `AbstractSchedulerIT`: `@SpringBootTest`, **no** `@AutoConfigureMockMvc`

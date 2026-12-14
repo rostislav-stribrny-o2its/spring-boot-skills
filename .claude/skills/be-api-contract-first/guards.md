@@ -1,7 +1,7 @@
 # Contract guards
 
-Part of `be-api-contract-first`. The Maven part runs in `./mvnw -B -ntp verify`; the rest runs in
-`backend/scripts/api-guards.sh [--base <git ref>] [--head <git ref>]` after `verify` (CI calls it on
+Part of `be-api-contract-first`. The Maven part runs in `./mvnw -B -ntp clean verify`; the rest runs in
+`backend/scripts/api-guards.sh [--base <git ref>] [--head <git ref>]` after `clean verify` (CI calls it on
 every change of `backend/`, `frontend/` or `specs/`; locally run it from the repository root after a
 model change — it needs `pnpm` in `frontend/` and `oasdiff` on the `PATH`).
 

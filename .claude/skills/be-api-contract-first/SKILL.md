@@ -18,7 +18,7 @@ docs/design/backend/<area>/          contract description: operations, schemas, 
         | the model is written from it (same PR when behaviour changes)
         v
 backend/api-model                    Java records, enums, endpoint interfaces - the source of truth
-        | ./mvnw verify: api-spec starts a small app, springdoc serves the groups, the build saves them
+        | ./mvnw clean verify: api-spec starts a small app, springdoc serves the groups, the build saves them
         v
 specs/<app>/openapi/public/<area>/<module>-service-public.json     committed; the commit is its version
         |                                         |
@@ -293,8 +293,9 @@ model** and reading the documents from springdoc (ADR-STACK-00003, point 2). Tem
   `springdoc.api-docs.version: openapi_3_0`, `springdoc.writer-with-order-by-keys: true`,
   `springdoc.writer-with-default-pretty-printer: true`; a global customizer forces
   `openapi: 3.0.3` and fixed `servers`. No timestamps, no build-machine URLs.
-- **Build** (Maven, in `api-spec`): `build-helper-maven-plugin:reserve-network-port` in `validate`
-  (reserves dynamic ephemeral `api-spec.port` and `api-spec.jmxPort`; never define them in static
+- **Build** (Maven, in `api-spec`): `build-helper-maven-plugin:reserve-network-port` first in
+  `pre-integration-test` (reserves dynamic ephemeral `api-spec.port` and `api-spec.jmxPort` right before the start,
+  `/be-spring-boot-layers`; never define them in static
   `<properties>` — Maven would resolve them before the plugin runs; version from the Boot parent),
   `spring-boot-maven-plugin:start` in
   `pre-integration-test`, `springdoc-openapi-maven-plugin:generate` in `integration-test` - one
@@ -316,7 +317,7 @@ with Spring Boot 4.1, dynamic ports).
 openapi-generator `spring` (ADR-STACK-00001, point 5) with the **delegate pattern** - the generator mode
 this skill set uses; the ADRs fix only the generator and that its configuration and templates
 change under control (ADR-STACK-00003, point 6). Configuration: `backend/openapi-generator.json`
-(`templates/openapi-generator.json`), version and plugin settings in the parent POM, executions in
+(`templates/openapi-generator.json`), the version in the parent POM, plugin settings and executions in
 `backend-service` (`templates/backend-service-openapi-fragment.xml`).
 
 | Setting | Value | Why |
@@ -331,6 +332,7 @@ change under control (ADR-STACK-00003, point 6). Configuration: `backend/openapi
 | `apiNameSuffix` | `ApiGen` | `UsersApiGen`, `UsersApiGenController`, `UsersApiGenDelegate` (requires tags without `Api`) |
 | `hideGenerationTimestamp` | `true` | deterministic output |
 | `skipValidateSpec` | `false` | spec validation is never switched off (ADR-STACK-00003) |
+| `skipIfSpecIsUnchanged` | `true` | an unchanged spec regenerates nothing, so nothing recompiles; when `clean` is needed: `be-maven-reactor` section 9 |
 | supporting files | `ApiUtil.java` only | full supporting files add a second `@SpringBootApplication` |
 | `templateDirectory` | `backend/openapi-templates-customization/JavaSpring` | [template-customizations.md](template-customizations.md) |
 | `useOneOfInterfaces` | `true` | `oneOf` families become interfaces |
@@ -450,8 +452,8 @@ public class UsersApiDelegateImpl implements UsersApiGenDelegate {
 Freshness check of `specs/`, Spectral lint, round-trip compilation, `ModelRulesTest`, `SpecDocumentTest`,
 ArchUnit over backend, `oasdiff` + `removed_schemas` compatibility (renaming any `ApiType*` schema is
 a breaking change requiring the `api-breaking` label, ADR-STACK-00013 point 7), and locked generator
-config — table and open points in [guards.md](guards.md). All green in `./mvnw -B -ntp verify` and
-`backend/scripts/api-guards.sh`.
+config — table and open points in [guards.md](guards.md). All green in `./mvnw -B -ntp clean verify` and
+`backend/scripts/api-guards.sh` (API-005).
 
 ## 7. Generator template customizations
 
