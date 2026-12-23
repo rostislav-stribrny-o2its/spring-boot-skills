@@ -60,7 +60,7 @@ backend/                          reactor root: pom.xml (packaging pom), .mvn/, 
 | Library | Contains | Imported by |
 |---|---|---|
 | `lib-core` | `CentralMapperConfig`, `CommonMappings`, `JsonMappings` (`be-mapstruct-dto-layers`), a `Clock` bean; **no servlet, Spring MVC or Security types** (ArchUnit `libCoreIsWebFree`) | both applications (or `backend-service` alone when no scheduler) |
-| `lib-db` | `PrefixedRowMapper`, `PageResult`, `PageSpec` (`be-jdbc-client-reads`) | both applications (or `backend-service` alone when no scheduler) |
+| `lib-db` | `PrefixedRowMapper`, `PageResult`, `PageSpec` (`be-jdbc-client-reads`); test jar `backend/lib-db/src/test/java/app/lib/db/testing/` (`PostgresServerParameters`, `PostgresServerLog`) for both services' ITs (`be-testing-conventions`) | both applications (or `backend-service` alone when no scheduler) |
 | `lib-web` | `CorrelationIdFilter` (`be-correlation-logging`), `GlobalProblemHandler`, `ProblemException` (`be-problem-details-rfc9457`) | `backend-service` only (via `lib-security`) |
 | `lib-security` | `LibSecurityConfiguration`, converter, `Roles` (`be-oauth2-resource-server`) | `backend-service` only |
 
@@ -166,7 +166,7 @@ public class BackendServiceApplication {
 
 See `templates/parent-pom.xml` (complete skeleton).
 
-- Parent is `spring-boot-starter-parent` with a **literal** version (template: `4.1.2`; properties
+- Parent is `spring-boot-starter-parent` with a **literal** version (template: `4.1.3`; properties
   are not resolved there). Minor Boot upgrades need no ADR; a new major Java or Boot version does.
 - `<java.version>25</java.version>` only; it drives `maven.compiler.release`. Never set
   `source`/`target`. Java versions: LTS only.
@@ -222,9 +222,16 @@ Order **Lombok -> `lombok-mapstruct-binding` -> MapStruct** in the parent's `mav
   `failsafeArgLine` (separate properties, so each plugin gets one agent); `merge` after the
   integration tests and `report` in `verify` produce one report per module
   (`backend/<module>/target/site/jacoco/jacoco.xml`) for Sonar.
-- Test JVMs: one Surefire and one Failsafe fork per module (the Spring context cache and the
-  Testcontainers singletons live per JVM), started with the JaCoCo agent plus `testJvmArgs`
-  (`-XX:TieredStopAtLevel=1`; empty it with `-DtestJvmArgs=`). No GC flag there: a caller's
+- Test JVMs: one Surefire fork per module, its unit test classes run concurrently (JUnit Jupiter,
+  `test.parallel`, threads by CPU count; methods of one class in sequence); Failsafe runs the ITs in
+  `it.forkCount` JVMs at once (default 2), each with its own Spring context cache, PostgreSQL
+  container and Flyway migration (execution `default`, replacing the Spring Boot parent's). The
+  performance ITs (JUnit tag `performance`: they measure time or plans) then run alone in one JVM
+  (execution `performance-its`),
+  so no parallel load skews them; a tag, not a name pattern, so `-Dit.test` runs a test once. Each IT
+  JVM writes its own `gc-it-<pid>.log` and `pg-it-<pid>.log`. `-Pserial` runs everything one after
+  another (`it.forkCount=1`, `test.parallel=false`). All test JVMs start with the JaCoCo agent plus
+  `testJvmArgs` (`-XX:TieredStopAtLevel=1`; empty it with `-DtestJvmArgs=`). No GC flag there: a caller's
   `JAVA_TOOL_OPTIONS` may set one, and two collectors abort the JVM.
 - Without Docker, ITs fail - they do not silently skip.
 - Test starters: `spring-boot-starter-<technology>-test` (Boot 4); they are self-contained.
@@ -248,7 +255,7 @@ covers the spec only), so an unchanged inner-loop run compiles nothing; after a 
 Never re-run the whole reactor on every fix: (1) inner loop on the touched test or module, (2) a
 per-item check of what depends on the change, (3) one final gate after all items —
 `./mvnw -q spotless:apply && ./mvnw -B clean verify` (+ `backend/scripts/api-guards.sh` after a model
-change; AGENT_BEHAVIOUR-048; SAST/SCA run in CI, RULE-008). Commands: [local-verification.md](local-verification.md).
+change; AGENT_BEHAVIOUR-048; SAST/SCA per RULE-008). Commands: [local-verification.md](local-verification.md).
 Why `clean`: Maven copies resources into `target/` and never deletes one gone from `src/`, so a
 migration, testdata script or `application*.yaml` of another branch would stay in `target/classes`;
 the final gate starts from an empty `target/`, and after a branch switch with changed resources an

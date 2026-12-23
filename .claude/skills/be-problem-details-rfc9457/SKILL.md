@@ -104,7 +104,9 @@ app:
   `ValidationFailedException` (`422`, violations kept with their own `code` and `params`), and so does a
   service for a limit held in data that the model cannot express (ADR-STACK-00004 point 9); any other range
   stays bean validation (DB-009). A deadlock is retried
-  once around the transaction (`be-transactional-patterns`); if the retry fails too, it ends as `500`.
+  once around the transaction (`be-transactional-patterns`); a deadlock the retry does not resolve and a lock
+  wait timeout (SQLSTATE `40P01`, `55P03` anywhere in the cause chain) end as `409` rule-violation with
+  `ProblemVocabulary.lockConflictCode` and no `target` (ADR-STACK-00015 point 6); `40001` stays `500`.
 - **Integrity violations:** `DataIntegrityViolationException` logs only the constraint name at `DEBUG`
   (never driver message — it can carry row values — and never `WARN`/`ERROR`), then checks
   `IntegrityViolationMapper` to emit a domain rule `409` or the generic integrity `409`.

@@ -44,3 +44,6 @@ the contract during compilation. Kotlin consumes the annotations as real nullabi
 - Agent expects annotations alone to fail the build - add NullAway or enable IDE inspections.
 - Agent forgets `package-info.java` - without `@NullMarked`, most checks remain unknown.
 - Agent mixes JSpecify and legacy Spring annotations in one module - migrate the module consistently.
+- Agent checks a nullable getter or accessor and then calls it again (`if (body.getTo() != null && body.getTo().isBefore(…))`,
+  `x.ids() != null ? x.ids().toArray(…)`, generated `*DtoGen` getters included) - SpotBugs reports
+  `NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE` and the CI gate fails: read it once into a local and test the local.
