@@ -43,6 +43,10 @@ overrides this skill on the same point.
 - Surefire includes only `**/*Test.java`, Failsafe only `**/*IT.java` (plugin setup in
   `be-maven-reactor`). A class named `…Tests` or `…ITCase` silently never runs — rename it.
 - A test that starts a container or extends the shared base class is an `*IT`, whatever it tests.
+- **The unit coverage gate counts only `*Test`**: JaCoCo `check-unit` needs 0.80 line coverage per package
+  (`be-maven-reactor`), and an `*IT` adds nothing to it. Every new service, domain type, rule or interceptor with
+  logic gets its own `*Test` with mocks in the same change, even when an `*IT` already covers the behaviour; a
+  feature written with `*IT`s only fails `./mvnw -B clean verify` at `check-unit` after all its ITs went green.
 - **Testcontainers needs Docker on the CI runner** (or a compatible daemon). Without it the ITs fail;
   never mark them `disabledWithoutDocker` — a silently skipped suite is green and proves nothing.
 
@@ -68,6 +72,17 @@ overrides this skill on the same point.
   **what must remain unchanged** and include a test that fails against the previous behaviour while
   keeping the existing regression suite green.
 - **PostgreSQL 18 in Testcontainers** — the image of docker-compose; never H2.
+- **A performance IT** (it measures time or a query plan; name it `*LoadIT`, `*PerformanceIT`, `*StatisticsIT` or
+  `*VolumeIT`) carries `@Tag("performance")`: Failsafe runs it alone after the parallel ITs (`be-maven-reactor`),
+  `PerformanceTagGuardTest` checks the tag. One that compares a single duration with a limit calls
+  `GarbageCollection.finishCycle()` right before the measured call: a collection that frees compiled code holds a
+  request for over half a second. It counts statements from the `JdbcTemplate` log, never by `Mockito.spy`, which
+  provokes such a cycle (`PerformanceTestSpyTest`). A call slow once and fast in the next identical run has no other
+  plan: compare its time with `gc-it-<pid>.log` before a plan is blamed.
+- **Unit test classes run concurrently** in one JVM (`be-maven-reactor`): a class that captures the process's output
+  (`OutputCaptureExtension`) or attaches an appender to a shared logger is `@Isolated`
+  (`ParallelUnitTestGuardTest` checks it); one that changes other global state (default time zone or locale, system
+  properties) is `@Isolated` too.
 - **Package:** which tests sit in the test root and which in a module's package: BACKEND-010.
 
 ## The shared IT base classes — one Spring context per application
@@ -100,8 +115,11 @@ public abstract class AbstractIT {
 class TestcontainersConfiguration {
 
     // Testcontainers 2: org.testcontainers.postgresql.PostgreSQLContainer; one per JVM, shared by every context
-    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse(TestImages.POSTGRES))
-        .withInitScript("db/test-admin.sql");   // schemas and roles, as the one-time DB admin script creates them
+    // the deploy declaration's server command and shared memory, fsync=off (lib-db test jar); server log to a file
+    private static final PostgreSQLContainer POSTGRES = PostgresServerParameters.configure(
+            new PostgreSQLContainer(DockerImageName.parse(TestImages.POSTGRES))
+                .withInitScript("db/test-admin.sql"))   // schemas and roles, as the one-time DB admin script creates them
+        .withLogConsumer(new PostgresServerLog(Path.of("target", "pg-it.log")));
 
     @Bean
     PostgreSQLContainer postgres() {
@@ -111,6 +129,14 @@ class TestcontainersConfiguration {
     @Bean   // only the URL: @ServiceConnection would impose the container's admin user over the logins above
     DynamicPropertyRegistrar postgresUrl(PostgreSQLContainer postgres) {
         return registry -> registry.add("spring.datasource.url", postgres::getJdbcUrl);
+    }
+
+    @Bean   // cached contexts share the server's max_connections: an unused pool shrinks to one connection
+    DynamicPropertyRegistrar idlePoolLimits() {
+        return registry -> {
+            registry.add("spring.datasource.hikari.minimum-idle", () -> 1);
+            registry.add("spring.datasource.hikari.idle-timeout", () -> 10_000);   // the shortest Hikari accepts
+        };
     }
 }
 
@@ -125,6 +151,11 @@ final class TestImages {   // the one place in test code; same references (tag@d
 - `TestImages` is the only place in `backend-service` test code that names an image (`scheduler-service`:
   `AbstractSchedulerIT.POSTGRES_IMAGE`); a change of the image in `docker-compose.yml` changes it in the
   same pull request, and `TestImagesMatchComposeTest` in each module fails `verify` on a drift.
+- Both services start their PostgreSQL container through the lib-db test jar (`backend/lib-db/src/test/java/app/lib/db/testing/`):
+  `PostgresServerParameters.configure(container)` applies the deploy declaration's server command
+  (`deploy/compose.base.yaml`) with `fsync=off` and its shared memory, and `PostgresServerLog` appends the
+  container output to the file its caller names, with the JVM's pid before the extension (both services:
+  `target/pg-it-<pid>.log`). A new IT setup reuses it, never the image defaults.
 - `db/test-admin.sql` repeats the statements of the DB admin script (schemas, owner and runtime
   roles) with test passwords; Flyway migrates the container at context start, so ITs run against
   the real schema with the real grants and `search_path` (`db-flyway-migrations`).
@@ -149,6 +180,11 @@ final class TestImages {   // the one place in test code; same references (tag@d
   `AbstractIT`); `AbstractIT` calls `testClock.reset()` after each test. A test needing "today" or "now" at a
   fixed instant sets it there — never a `@TestConfiguration`/`@MockitoBean` `Clock` of its own (a new context,
   `be-spring-testing-fast`) and never `ReflectionTestUtils` on a service's `clock` field (guard: `TestClockTest`).
+  A method that takes the day as a parameter is tested with a day other than the clock's (e.g. the last day of a
+  period and the day after): with today everywhere, an inner read of the clock instead of the parameter stays green.
+- **Background work in an IT** (a job, a queue handler) runs on a thread of its own: the test thread has request
+  attributes bound (`ServletTestExecutionListener`) and the test's caller in `SecurityContextHolder`, so the work
+  would get the time limits and the identity of a request, and a defect of the worker thread stays hidden.
 - No `withReuse(true)` in CI; containers are cleaned up by Testcontainers at JVM exit.
 
 **`scheduler-service`** has `AbstractSchedulerIT`: `@SpringBootTest`, **no** `@AutoConfigureMockMvc`
@@ -271,6 +307,10 @@ where the module has an outbound client (shared mocks live in the base class, se
   `created_at`), never `updated_by`, `updated_at` or `version`: every IT shares one database, Failsafe's
   class order differs between hosts, and a command IT's `@AfterEach` restores values, not stamps.
   A CI order is replayed with `-Dfailsafe.runOrder=alphabetical -Dit.test='<A>IT,<B>IT'`.
+- `TestClock` does not move `now()` of the database: a history row a test inserts beside rows a command stamps with
+  `now()` is dated before the real today, else it stays the latest one and decides instead of the command's row.
+- A state the schema allows only after a period ends (a closed month) needs a period before the test clock's day: a
+  test with closed and open periods side by side opens past ones and closes one of them.
 - End-to-end tests against a running backend delete everything they created.
 
 ## Project-specific conventions

@@ -206,8 +206,9 @@ Put `@Retryable` on a method that *calls* the `@Transactional` method on another
 needs a fresh transaction. Retrying inside the failed transaction re-runs code in a TX already marked
 rollback-only. A retrying facade must not already hold a transaction that each attempt's `REQUIRED`
 method would join. Add a facade only for operations that can deadlock (several rows or aggregates
-locked in varying order); a deadlock that survives the retry ends as `500`.
-Not yet verified by a build in this repository (exception translation of 40P01 in Spring 7).
+locked in varying order). A deadlock that survives the retry, and a lock wait timeout (`55P03`), end as
+`409` rule-violation with the application's lock conflict code (`ProblemVocabulary.lockConflictCode`, ADR-STACK-00015
+point 6): `GlobalProblemHandler` finds the SQLSTATE in the cause chain, also under Spring Data JDBC's wrapper.
 
 ## Streaming Reads Need a Transaction
 
