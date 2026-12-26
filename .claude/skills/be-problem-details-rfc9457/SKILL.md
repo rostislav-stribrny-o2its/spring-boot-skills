@@ -126,7 +126,7 @@ app:
 
 ## Verification
 
-Through the generated controller, filters, and real `GlobalProblemHandler` (`*IT` and unit tests,
+Through the generated controller, filters, and real `GlobalProblemHandler` (the shared web slice and unit tests,
 `be-testing-conventions`):
 - Declared operation errors; `422` body and parameter validation returning `errors[]` of `Violation`
   with RFC 6901 JSON Pointer `field` (e.g. `items[0].name` -> `/items/0/name`), mapped `code`, `params`,
