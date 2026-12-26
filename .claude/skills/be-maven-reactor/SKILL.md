@@ -14,9 +14,11 @@ The whole Java backend is **one Maven reactor in `backend/`** with **one parent 
 every version (ADR-STACK-00001, point 2). One command builds and tests everything in dependency order:
 
 ```
-./mvnw -B -ntp clean verify    # the full gate (AGENT_BEHAVIOUR-048), as CI runs it (unit + integration tests; needs Docker)
+./mvnw -B -ntp clean verify    # everything, as the pull request gate runs it (unit + all integration tests; needs Docker)
 ./mvnw -B test                 # the fast local loop: unit tests and slices, no Docker
 ```
+
+The local gate runs the integration tests the change selects: AGENT_BEHAVIOUR-048.
 
 Order inside the reactor: API model -> exported spec -> shared libraries -> applications.
 `specs/` (repository root) is **not** a module (ADR-STACK-00003); the build writes into it.
@@ -59,9 +61,9 @@ backend/                          reactor root: pom.xml (packaging pom), .mvn/, 
 
 | Library | Contains | Imported by |
 |---|---|---|
-| `lib-core` | `CentralMapperConfig`, `CommonMappings`, `JsonMappings` (`be-mapstruct-dto-layers`), a `Clock` bean; **no servlet, Spring MVC or Security types** (ArchUnit `libCoreIsWebFree`) | both applications (or `backend-service` alone when no scheduler) |
+| `lib-core` | `CentralMapperConfig`, `CommonMappings`, `JsonMappings` (`be-mapstruct-dto-layers`), a `Clock` bean, the class of the environment (`AppEnvironmentProperties`), Sentry reporting (`app.lib.core.sentry`, off without a DSN); **no servlet, Spring MVC or Security types** (ArchUnit `libCoreIsWebFree`) | both applications (or `backend-service` alone when no scheduler) |
 | `lib-db` | `PrefixedRowMapper`, `PageResult`, `PageSpec` (`be-jdbc-client-reads`); test jar `backend/lib-db/src/test/java/app/lib/db/testing/` (`PostgresServerParameters`, `PostgresServerLog`) for both services' ITs (`be-testing-conventions`) | both applications (or `backend-service` alone when no scheduler) |
-| `lib-web` | `CorrelationIdFilter` (`be-correlation-logging`), `GlobalProblemHandler`, `ProblemException` (`be-problem-details-rfc9457`) | `backend-service` only (via `lib-security`) |
+| `lib-web` | `CorrelationIdFilter` (`be-correlation-logging`), `GlobalProblemHandler`, `ProblemException` (`be-problem-details-rfc9457`), the Sentry request filter | `backend-service` only (via `lib-security`) |
 | `lib-security` | `LibSecurityConfiguration`, converter, `Roles` (`be-oauth2-resource-server`) | `backend-service` only |
 
 `scheduler-service` imports `lib-core` and `lib-db`, never `lib-web` or `lib-security`;
@@ -198,10 +200,10 @@ Order **Lombok -> `lombok-mapstruct-binding` -> MapStruct** in the parent's `mav
 
 | Kind | Name | Plugin / phase | Runs |
 |---|---|---|---|
-| unit tests and slices with mocks (`@WebMvcTest`, …): no shared full context, no Docker | `*Test` | Surefire, `test` | always |
+| unit tests and the shared web slice (`AbstractWebTest`): no database, no Docker | `*Test` | Surefire, `test` | always |
 | shared Spring context (`@SpringBootTest` base class) and/or Testcontainers | `*IT` | Failsafe, `integration-test` + `verify` | `verify`, unless `-DskipITs` |
 
-- **Where ITs run.** No CI-only switch: `skipITs=false`, so every `verify` runs the ITs — CI runs
+- **Where ITs run.** No CI-only switch: `skipITs=false`, so every `verify` runs the ITs, the local gate those the change selects (AGENT_BEHAVIOUR-048) — CI runs
   `backend/scripts/db.sh migrate` then `./mvnw -B verify` (with `SAST_ENABLED`/`SCA_ENABLED`).
   Locally the default loop is `./mvnw -B test` (no Docker, ADR-STACK-00006 point 1); without Docker use
   `-DskipITs` and leave the ITs to CI (the spec export still runs).
@@ -209,8 +211,15 @@ Order **Lombok -> `lombok-mapstruct-binding` -> MapStruct** in the parent's `mav
   defaults). Failsafe's `excludedGroups` comes from the property `it.excludedGroups` (empty by
   default, so CI runs everything). **IT groups:** an IT that needs extra infrastructure beyond
   PostgreSQL carries a lower-case JUnit tag naming it — today only `@Tag("keycloak")` on the Keycloak
-  IT; locally `-Dit.excludedGroups=keycloak` (comma-separated for more) skips it. Other `@Tag`s on
-  test classes are traceability labels, not groups.
+  IT; locally `-Dit.excludedGroups=keycloak` (comma-separated for more) skips it. Beside it the build knows the tags
+  `performance`, `suite-base` and `suite-common`, and the selection script `module-<name>` (`be-testing-conventions`, Suites
+  and modules); other `@Tag`s are traceability labels, not groups.
+- **Order of the ITs:** three Failsafe executions. `base-its` runs the tag `suite-base` in one JVM, and its `verify` goal
+  belongs to the phase `integration-test`, so a broken base ends the build before `its` starts the others; `performance-its`
+  comes last. The parent's execution `default` is switched off: Maven would run it first whatever the order in the POM. Each
+  execution has its own summary file and no test runs in two. `-Pit-base` runs only the first, `-Pit-common` the
+  first and of `its` the tag `suite-common`; without a profile everything runs. With `-Dit.test` each execution runs those
+  of the named tests that are its own.
 - Unit coverage gate: JaCoCo `check` in `test` with `jacoco.unit.line.min` (0.80) per package
   (`PACKAGE`, so one module cannot hide another) over business logic (ADR-STACK-00006 point 4); modules without business logic set `jacoco.unit.skip=true`, and
   `-DskipTests` skips it too (`jacoco.unit.skip` defaults to `${skipTests}`). Excluded
@@ -218,18 +227,26 @@ Order **Lombok -> `lombok-mapstruct-binding` -> MapStruct** in the parent's `mav
   `**/*Application*`, `**/*Properties*`, `**/api/**`, `**/persistence/**`, `**/*Job.class` (thin triggers only, `be-scheduling-shedlock`). Library entry
   configurations (`Lib*Configuration`) count: security filter chains and handlers are logic and get
   `*Test`s.
+- The web slice (JUnit tag `web-slice`, inherited from `AbstractWebTest`) runs in a Surefire execution of its own in
+  `backend-service` (`web-slice`, one JVM, one class after another: they share mocks) and records into `jacoco-web.exec`:
+  its coverage is in the merged report and never in the unit coverage (ADR-STACK-00006 point 3). `-Dtest=<Entity>ControllerTest`
+  needs `-Dsurefire.failIfNoSpecifiedTests=false`, the unit execution finds none.
 - JaCoCo: `prepare-agent` writes `surefireArgLine`, `prepare-agent-integration` writes
   `failsafeArgLine` (separate properties, so each plugin gets one agent); `merge` after the
   integration tests and `report` in `verify` produce one report per module
   (`backend/<module>/target/site/jacoco/jacoco.xml`) for Sonar.
-- Test JVMs: one Surefire fork per module, its unit test classes run concurrently (JUnit Jupiter,
+- Test JVMs: one Surefire fork per module (and one for the web slice), its unit test classes run concurrently (JUnit Jupiter,
   `test.parallel`, threads by CPU count; methods of one class in sequence); Failsafe runs the ITs in
-  `it.forkCount` JVMs at once (default 2), each with its own Spring context cache, PostgreSQL
-  container and Flyway migration (execution `default`, replacing the Spring Boot parent's). The
-  performance ITs (JUnit tag `performance`: they measure time or plans) then run alone in one JVM
+  `it.forkCount` JVMs at once (default 4, on the command line `-Dit.forkCount=2` for a machine with little memory or CPU), each with its own Spring context cache, PostgreSQL
+  container and Flyway migration (execution `its`). The
+  performance ITs (JUnit tag `performance`: they measure time or memory, `be-testing-conventions`) then run alone in one JVM
   (execution `performance-its`),
-  so no parallel load skews them; a tag, not a name pattern, so `-Dit.test` runs a test once. Each IT
-  JVM writes its own `gc-it-<pid>.log` and `pg-it-<pid>.log`. `-Pserial` runs everything one after
+  so no parallel load skews them; a tag, not a name pattern, so `-Dit.test` runs a test once.
+  `-Dit.performanceTests=<A>IT,<B>IT` runs only the named ones of them beside all other ITs, `none` skips the execution, empty
+  or absent runs all (with `-Dit.test`: those it names). A named class that does not exist or lacks the tag is passed over
+  without an error, so whoever builds the list checks it. Each IT
+  JVM writes its own `gc-it-<pid>.log` and `pg-it-<pid>.log`; in `backend-service` each has its own `java.io.tmpdir`
+  (`target/it-tmp/<fork>`, created for up to four forks). `-Pserial` runs everything one after
   another (`it.forkCount=1`, `test.parallel=false`). All test JVMs start with the JaCoCo agent plus
   `testJvmArgs` (`-XX:TieredStopAtLevel=1`; empty it with `-DtestJvmArgs=`). No GC flag there: a caller's
   `JAVA_TOOL_OPTIONS` may set one, and two collectors abort the JVM.
@@ -253,9 +270,9 @@ covers the spec only), so an unchanged inner-loop run compiles nothing; after a 
 ### Local incremental verification in three stages
 
 Never re-run the whole reactor on every fix: (1) inner loop on the touched test or module, (2) a
-per-item check of what depends on the change, (3) one final gate after all items —
-`./mvnw -q spotless:apply && ./mvnw -B clean verify` (+ `backend/scripts/api-guards.sh` after a model
-change; AGENT_BEHAVIOUR-048; SAST/SCA per RULE-008). Commands: [local-verification.md](local-verification.md).
+per-item check of what depends on the change, (3) one final gate after all items,
+the backend commands of AGENT_BEHAVIOUR-048 with the integration tests the change selects (+ `backend/scripts/api-guards.sh`
+after a model change; SAST/SCA per RULE-008); only the pull request gate runs all of them. Commands: [local-verification.md](local-verification.md).
 Why `clean`: Maven copies resources into `target/` and never deletes one gone from `src/`, so a
 migration, testdata script or `application*.yaml` of another branch would stay in `target/classes`;
 the final gate starts from an empty `target/`, and after a branch switch with changed resources an

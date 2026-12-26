@@ -455,6 +455,13 @@ a breaking change requiring the `api-breaking` label, ADR-STACK-00013 point 7), 
 config — table and open points in [guards.md](guards.md). All green in `./mvnw -B -ntp clean verify` and
 `backend/scripts/api-guards.sh` (API-005).
 
+A new optional field of a request changes its sample bodies too, it is sent as `null`: update the serialization test in the
+same change and write the `requests/fe/` file at once.
+
+A new value of an enum with labels on both sides: a backend test may compare them with a frontend file
+(`git grep -l 'repoPath("frontend' -- backend`). It compares only what both sides name; completeness is kept by the type check of
+the frontend.
+
 ## 7. Generator template customizations
 
 Controlled changes of the generator templates (`generatedAnnotation.mustache`, `pojo.mustache`
