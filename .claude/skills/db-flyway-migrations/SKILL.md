@@ -238,7 +238,9 @@ Test a migration over existing rows with Testcontainers + Flyway (`/be-spring-te
 start the PostgreSQL container of `backend/backend-service/src/test/java/app/backend/TestcontainersConfiguration.java`,
 migrate with `Flyway.configure().target("<previous version>")`, insert synthetic rows with `JdbcClient`, migrate to the new
 version, assert the control counts and the transformed values. A plain `AbstractIT` already runs the full migration
-chain; use the target-version test only when the data before the migration matters.
+chain; use the target-version test only when the data before the migration matters. Set
+`flyway.postgresql.transactional.lock=false` on that `Flyway`, else a migration with `CREATE INDEX CONCURRENTLY` ends with
+`55P03`, and take the image from the shared `PostgreSQLContainer` bean of the IT context.
 
 ## Reference data vs. fictitious data
 

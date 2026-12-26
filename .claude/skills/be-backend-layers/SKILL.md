@@ -191,7 +191,7 @@ existing record type):
    service passes it into the aggregate, `…Entity` gets the column, `…PersistenceMapper` maps both
    ways (`be-spring-data-jdbc-aggregates`, `be-mapstruct-dto-layers`); the delegate stays a pure map +
    one service call.
-6. **Tests**: mapper round trip (`*Test`), a web test of each touched operation incl. the `422` for
+6. **Tests**: mapper round trip (`*Test`), a case of each touched operation in the shared web slice incl. the `422` for
    an overlong value, an `*IT` that stores and reads the value (`be-testing-conventions`).
 7. **Guards**: `backend/scripts/api-guards.sh` — a new optional field needs no `api-breaking` label.
 
@@ -222,7 +222,7 @@ api ──► service ──► domain ◄── persistence
   `@ConfigurationProperties` records — no constants, no scattered `@Value`.
 - Logging and the correlation ID header: `be-correlation-logging`. Errors: one global handler,
   `be-problem-details-rfc9457`. Scheduled jobs: `be-scheduling-shedlock`.
-- Tests: `*Test` (unit, slice; Surefire) and `*IT` (Spring context + Testcontainers; Failsafe) —
+- Tests: `*Test` (unit, shared web slice; Surefire) and `*IT` (Spring context + Testcontainers; Failsafe) —
   `be-testing-conventions`.
 
 ## Gotchas
