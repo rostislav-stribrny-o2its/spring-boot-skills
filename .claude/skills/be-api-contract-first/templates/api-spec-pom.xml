@@ -62,6 +62,10 @@
                     <mainClass>app.apispec.ApiSpecApplication</mainClass>
                     <arguments><argument>--server.port=${api-spec.port}</argument></arguments>
                     <jmxPort>${api-spec.jmxPort}</jmxPort>
+                    <!-- WORKAROUND of a regression of Spring Boot 4.1.3, spring-projects/spring-boot#53195: an attempt between the
+                         open JMX port and the registered service ends the build. Remove both with the version that repairs it. -->
+                    <wait>5000</wait>
+                    <maxAttempts>12</maxAttempts>
                 </configuration>
                 <executions>
                     <!-- Not a deliverable: never repackage. -->
